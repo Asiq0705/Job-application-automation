@@ -2,12 +2,19 @@ name: Job Research Engine
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 0,6,12,18 * * *'
 
 permissions:
   contents: read
 
+concurrency:
+  group: career-job-research
+  cancel-in-progress: false
+
 jobs:
   research:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
