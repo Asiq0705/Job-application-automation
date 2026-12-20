@@ -1,7 +1,7 @@
 "use strict";
 const Dashboard = (() => {
   const $ = id => document.getElementById(id);
-  let data = null, view = "overview", generation = 0;
+  let data = null, view = "overview", generation = 0, expiry = 0;
   const headings = {
     overview:["Overview","Review the opportunities stored in your private database."],
     automatic:["Automatic applications","Portals classified as eligible for automation. Submission is disabled."],
@@ -22,7 +22,7 @@ const Dashboard = (() => {
   };
   const empty = text => $("records").append(node("div",text,"empty muted"));
   function clear() {
-    generation++;data=null;view="overview";$("search").value="";$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
+    generation++;data=null;expiry=0;view="overview";$("search").value="";$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
   }
   function render(){
     if(!data || $("dashboard").hidden) return;
@@ -71,25 +71,19 @@ const Dashboard = (() => {
   async function load(){
     const ticket=++generation;data=null;$("records").replaceChildren();$("metrics").replaceChildren();$("refresh").disabled=true;$("data-status").textContent="Loading private records…";
     try{
-      const {data:aal,error:aalError}=await client.auth.mfa.getAuthenticatorAssuranceLevel();
-      if(aalError||!isRecentMfa(aal))throw new Error("MFA session is not verified.");
-      const {data:userData,error:userError}=await client.auth.getUser();
-      if(userError||!userData?.user)throw new Error("Session could not be verified.");
-      const uid=userData.user.id;
-      const {data:profile,error:profileError}=await client.from("profiles").select("id").eq("id",uid).maybeSingle();
-      if(profileError||!profile||profile.id!==uid)throw new Error("Authorized profile was not accessible. Check UID and MFA policies.");
-      const results=await Promise.all([
-        client.from("jobs").select("id,company,job_title,location,job_description,job_url,application_url,match_score,match_reason,portal_type,restriction_reason,status,discovered_at").eq("user_id",uid).order("discovered_at",{ascending:false}),
-        client.from("applications").select("id,job_id,application_method,status,applied_at,notes,created_at").eq("user_id",uid).order("created_at",{ascending:false}),
-        client.from("drafts").select("id,application_id,draft_type,recipient,subject,body,form_answers,version,created_at").eq("user_id",uid).order("created_at",{ascending:false})
-      ]);
+      const token=readDevice();
+      if(!token)return false;
+      const {data:payload,error}=await client.rpc("career_read_dashboard",{p_token:token});
       if(ticket!==generation)return false;
-      if(results.some(r=>r.error))throw new Error("Records could not be read. Check database grants and connection.");
-      data={jobs:results[0].data??[],applications:results[1].data??[],drafts:results[2].data??[]};$("dashboard").hidden=false;$("data-status").textContent="";render();return true;
+      if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
+      if(!payload)return false;
+      expiry=Date.parse(payload.expires_at);
+      if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
+      data={jobs:payload.jobs??[],applications:payload.applications??[],drafts:payload.drafts??[]};$("dashboard").hidden=false;$("data-status").textContent="";render();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
     finally{if(ticket===generation)$("refresh").disabled=false;}
   }
   document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{view=b.dataset.view;$("search").value="";render();}));
-  $("search").addEventListener("input",render);$("refresh").addEventListener("click",()=>load().catch(()=>{}));
-  return {load,clear};
+  $("search").addEventListener("input",render);$("refresh").addEventListener("click",async()=>{if(!await load().catch(()=>false)){clear();document.dispatchEvent(new Event("career-access-expired"));}});
+  return {load,clear,expiresAt:()=>expiry};
 })();
