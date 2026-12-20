@@ -1,0 +1,76 @@
+name: Test Job Ingestion
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ingestion-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Insert pilot job
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.error
+
+          key = os.environ.get("CAREER_INGEST_KEY")
+          if not key:
+              raise SystemExit("Ingestion key missing")
+
+          url = "https://akyvmnkosigyadculsus.supabase.co/rest/v1/rpc/career_insert_job"
+
+          publishable_key = "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o"
+
+          job_url = "https://www.hathor.space/careers/turbomachinery-engineer"
+
+          job = {
+              "company": "Hathor Rockets",
+              "job_title": "Turbomachinery Engineer",
+              "location": "Chennai, India",
+              "source": "Company website",
+              "job_url": job_url,
+              "application_url": job_url,
+              "job_description": "Full-time or internship. Turbopump design, computational analysis and experimental validation.",
+              "match_reason": "Relevant aeronautical engineering background, CFD and injector project. Direct turbomachinery experience needs development."
+          }
+
+          request = urllib.request.Request(
+              url,
+              data=json.dumps({"p_job": job}).encode(),
+              headers={
+                  "apikey": publishable_key,
+                  "x-career-ingest-key": key,
+                  "Content-Type": "application/json"
+              },
+              method="POST"
+          )
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          try:
+              opener = urllib.request.build_opener(NoRedirect())
+              with opener.open(request, timeout=30) as response:
+                  result = json.loads(response.read())
+
+              if result not in ("inserted", "duplicate"):
+                  raise SystemExit("Unexpected API response")
+
+              print("Ingestion result:", result)
+
+          except urllib.error.HTTPError as error:
+              raise SystemExit(f"API request failed: HTTP {error.code}")
+
+          except urllib.error.URLError:
+              raise SystemExit("Connection failed")
+          PY
