@@ -20,5 +20,7 @@ jobs:
       - name: Check Python
         run: python3 --version
 
-      - name: Run job research
-        run: python3 backend/job_eligibility.py
+      - name: Research, screen and insert jobs
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+        run: python3 backend/job_ingestion.py
