@@ -1,3 +1,41 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Career Dashboard</title><style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#142033;--text:#e8eef9;--muted:#a3b2c9;--line:#34435a}body.light{color-scheme:light;--bg:#f3f6fb;--panel:white;--text:#172337;--muted:#526177;--line:#d6deea}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}header{display:flex;justify-content:space-between;align-items:center;padding:24px 5%;border-bottom:1px solid var(--line)}main{max-width:480px;margin:10vh auto;padding:24px}section{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:32px}h1{font-size:28px;margin:12px 0}p{color:var(--muted);line-height:1.6}button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;cursor:pointer}.status{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}.notice{border-top:1px solid var(--line);padding-top:18px;font-size:14px}footer{text-align:center;color:var(--muted);font-size:13px}</style></head><body><header><strong>Career Workspace</strong><button id="theme" type="button">Light mode</button></header><main><section><div class="status">Setup in progress</div><h1>Private career dashboard</h1><p>Manage job opportunities, application drafts and approvals in one workspace.</p><p class="notice">Sign-in is not configured yet. No personal information or application records are available on this site.</p></section></main><footer>Career Workspace · Initial deployment</footer><script>const b=document.getElementById('theme');b.addEventListener('click',()=>{const light=document.body.classList.toggle('light');b.textContent=light?'Dark mode':'Light mode';});</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js; style-src 'self'; img-src 'self' data:; connect-src https://akyvmnkosigyadculsus.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Career Workspace</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
+  <script defer src="./config.js"></script>
+  <script defer src="./dashboard.js"></script>
+  <script defer src="./auth.js"></script>
+</head>
+<body>
+  <header class="top"><a class="brand" href="./"><span class="mark" aria-hidden="true">↗</span> Career Workspace</a><div class="header-actions"><button id="theme" class="secondary" type="button">Light mode</button><button id="logout" type="button" class="secondary" hidden>Sign out</button></div></header>
+  <main>
+    <section id="auth" class="auth-shell">
+      <div class="intro"><div class="eyebrow">PRIVATE WORKSPACE</div><h1>Your next<br>opportunity.</h1><p>Find, review and track aerospace engineering opportunities in one place.</p><div class="intro-rule"></div><p class="small">Access is restricted to your authorized Supabase account with two-factor verification.</p></div>
+      <div class="auth-card">
+        <div id="login-panel"><div class="eyebrow">ACCOUNT ACCESS</div><h2>Sign in</h2><p class="muted">Use the email and password you created in Supabase.</p>
+          <form id="login-form"><label for="email">Email address</label><input id="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required><button class="primary" type="submit">Continue</button></form>
+        </div>
+        <div id="setup-panel" hidden><h2>Set up two-factor authentication</h2><p class="muted">Scan the QR code in your authenticator app. Keep the code and setup key private.</p><div id="enrollment-choice"><button id="enroll" class="primary" type="button">Generate setup QR</button><p id="unfinished" class="small" hidden>An earlier enrollment was not completed. Starting again removes only unverified TOTP factors; existing verified factors are never removed.</p><button id="restart" type="button" class="secondary" hidden>Restart incomplete setup</button></div><div id="qr-block" hidden><img id="qr" width="208" height="208" alt="Authenticator setup QR code" hidden><details><summary>Enter a setup key manually instead</summary><code id="setup-secret" class="secret"></code></details></div></div>
+        <div id="verify-panel" hidden><h2 id="verify-title">Verify your identity</h2><p class="muted">Enter the current six-digit code from your authenticator app.</p><form id="verify-form"><div id="factor-choice" hidden><label for="factor">Authenticator</label><select id="factor"></select></div><label for="otp">Verification code</label><input id="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000"><button class="primary" type="submit">Verify and continue</button></form></div>
+        <p id="auth-status" class="status" role="status" aria-live="polite"></p><noscript>JavaScript is required to sign in. No personal data is available in this page.</noscript>
+      </div>
+    </section>
+    <section id="dashboard" class="workspace" hidden>
+      <aside><div class="sidebar-title">WORKSPACE</div><nav aria-label="Dashboard sections"><button data-view="overview" aria-current="page">Overview</button><button data-view="automatic">Automatic applications</button><button data-view="manual">Manual applications</button><button data-view="pending">Pending verification</button><button data-view="applications">Application history</button><button data-view="drafts">Draft review</button></nav><div class="side-bottom"><span class="secure-dot"></span> MFA verified<br><span class="muted small">Read-only access</span></div></aside>
+      <article class="main-panel">
+        <div class="page-top"><div><div class="eyebrow">CAREER MANAGEMENT</div><h1 id="view-title">Overview</h1><p id="view-description" class="muted"></p></div><button id="refresh" class="secondary" type="button">Refresh data</button></div>
+        <div class="notice">Read-only version. Job selection, approval, email sending and automated submissions are not connected.</div>
+        <div id="metrics" class="metrics"></div><div id="filters" class="filters" hidden><label for="search" class="sr-only">Search opportunities</label><input id="search" type="search" placeholder="Search company, role or location"></div>
+        <p id="data-status" class="status" role="status" aria-live="polite"></p><div id="records"></div>
+      </article>
+    </section>
+  </main>
+  <footer>Career Workspace · Private data protected by Supabase policies</footer>
+</body>
+</html>
