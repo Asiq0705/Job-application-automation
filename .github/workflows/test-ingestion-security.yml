@@ -1,0 +1,77 @@
+name: Test Ingestion Security
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Test unauthorized requests
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          import urllib.error
+
+          url = "https://akyvmnkosigyadculsus.supabase.co/rest/v1/rpc/career_insert_job"
+
+          job_url = "https://www.hathor.space/careers/turbomachinery-engineer"
+
+          payload = json.dumps({
+              "p_job": {
+                  "company": "Hathor Rockets",
+                  "job_title": "Turbomachinery Engineer",
+                  "location": "Chennai, India",
+                  "source": "Company website",
+                  "job_url": job_url,
+                  "application_url": job_url,
+                  "job_description": "Full-time or internship.",
+                  "match_reason": "Relevant CFD background."
+              }
+          }).encode()
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect())
+
+          for label, key in [
+              ("Missing key", None),
+              ("Invalid key", "0" * 64)
+          ]:
+              headers = {
+                  "apikey": "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o",
+                  "Content-Type": "application/json"
+              }
+
+              if key is not None:
+                  headers["x-career-ingest-key"] = key
+
+              request = urllib.request.Request(
+                  url,
+                  data=payload,
+                  headers=headers,
+                  method="POST"
+              )
+
+              try:
+                  with opener.open(request, timeout=30):
+                      raise SystemExit(label + ": FAILED - request accepted")
+
+              except urllib.error.HTTPError as error:
+                  if error.code in (401, 403):
+                      print(label + ": PASSED")
+                  else:
+                      raise SystemExit(
+                          label + ": unexpected HTTP " + str(error.code)
+                      )
+
+          print("Both security tests passed.")
+          PY
