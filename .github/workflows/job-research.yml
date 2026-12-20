@@ -36,13 +36,26 @@ jobs:
           set -o pipefail
           python3 backend/job_ingestion.py 2>&1 | tee "$RUNNER_TEMP/career-research.log"
 
+      - name: Save automation log
+        id: system_log
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+          RESEARCH_STATUS: ${{ steps.research.outcome }}
+        run: python3 backend/system_log.py
+
       - name: Send Telegram notification
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RESEARCH_STATUS: ${{ steps.research.outcome }}
-        run: python3 backend/telegram_notify.py
+          LOG_STATUS: ${{ steps.system_log.outcome }}
+        run: |
+          python3 backend/telegram_notify.py
+          if [ "$LOG_STATUS" != "success" ]; then
+            PYTHONPATH=backend python3 -c 'from telegram_notify import send_message; send_message("WARNING: Supabase system logging failed. Check GitHub Actions.")'
+          fi
 
       - name: Check for partial source failures
         if: ${{ !cancelled() && steps.research.outcome == 'success' }}
