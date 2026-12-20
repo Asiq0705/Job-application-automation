@@ -15,7 +15,7 @@ PUBLISHABLE_KEY = (
     "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o"
 )
 
-PILOT_LIMIT = 20
+PILOT_LIMIT = 200
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
