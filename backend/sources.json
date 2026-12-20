@@ -1,0 +1,52 @@
+[
+  {
+    "company": "Hathor Rockets",
+    "type": "research_only",
+    "url": "https://www.hathor.space/careers"
+  },
+  {
+    "company": "Agnikul Cosmos",
+    "type": "research_only",
+    "url": "https://www.agnikul.in/careers/"
+  },
+  {
+    "company": "Skyroot Aerospace",
+    "type": "research_only",
+    "url": "https://www.skyroot.in/careers"
+  },
+  {
+    "company": "Dhruva Space",
+    "type": "research_only",
+    "url": "https://www.dhruvaspace.com/careers"
+  },
+  {
+    "company": "Ansys / Synopsys",
+    "type": "research_only",
+    "url": "https://ansys.synopsys.com/en-in/careers"
+  },
+  {
+    "company": "Space42",
+    "type": "research_only",
+    "url": "https://fa-euca-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Space42Careers/jobs"
+  },
+  {
+    "company": "Isar Aerospace",
+    "type": "greenhouse",
+    "board": "isaraerospace"
+  },
+  {
+    "company": "Rocket Lab",
+    "type": "greenhouse",
+    "board": "rocketlab"
+  },
+  {
+    "company": "Relativity Space",
+    "type": "greenhouse",
+    "board": "relativity"
+  },
+  {
+    "company": "ispace",
+    "type": "lever",
+    "board": "ispace-inc"
+  }
+]
