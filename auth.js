@@ -1,20 +1,22 @@
 "use strict";
 (() => {
   const $=id=>document.getElementById(id);
-  let busy=false, factorId=null, pendingFactors=[], enrollment=false;
+  let busy=false, factorId=null, pendingFactors=[], enrollment=false, expiry=0, expiryTimer=null, lockout=false;
   const status=t=>{$("auth-status").textContent=t;};
   const clearSetup=()=>{$("qr").removeAttribute("src");$("qr").hidden=true;$("setup-secret").textContent="";$("qr-block").hidden=true;$("otp").value="";$("factor").replaceChildren();$("password").value="";factorId=null;pendingFactors=[];enrollment=false;};
-  const showLogin=()=>{Dashboard.clear();clearSetup();$("auth").hidden=false;$("login-panel").hidden=false;$("setup-panel").hidden=true;$("verify-panel").hidden=true;$("logout").hidden=true;};
+  const showLogin=()=>{clearTimeout(expiryTimer);expiry=0;Dashboard.clear();clearSetup();$("auth").hidden=false;$("login-panel").hidden=false;$("setup-panel").hidden=true;$("verify-panel").hidden=true;$("logout").hidden=true;};
   function lock(on){busy=on;document.querySelectorAll("#auth button,#logout").forEach(b=>b.disabled=on);}
   const unwrap=({data,error})=>{if(error)throw error;return data;};
   const errorText=e=>e?.message||"Request failed. Please try again.";
   async function run(action){if(busy)return;lock(true);status("");try{await action();}catch(e){status(errorText(e));}finally{lock(false);}}
   async function openDashboard(){
     const aal=unwrap(await client.auth.mfa.getAuthenticatorAssuranceLevel());
-    if(aal.currentLevel!=="aal2")throw new Error("Two-factor verification was not completed.");
+    if(!isRecentMfa(aal))throw new Error("A fresh two-factor verification is required.");
     status("Checking private database access…");
-    await Dashboard.load();
-    clearSetup();$("auth").hidden=true;$("logout").hidden=false;status("");
+    if(!await Dashboard.load())throw new Error("Private records could not be accessed.");
+    if(!isRecentMfa(aal)) { await endSession("Your 24-hour session expired. Please sign in again."); return; }
+    expiry=mfaExpiry(aal); clearTimeout(expiryTimer); expiryTimer=setTimeout(checkExpiry, Math.max(0,expiry-Date.now()));
+    lockout=false;clearSetup();$("auth").hidden=true;$("logout").hidden=false;status("");
   }
   function showVerify(factors){
     $("verify-panel").hidden=false;$("factor-choice").hidden=factors.length<2;
@@ -24,7 +26,7 @@
   }
   async function chooseMfa(){
     const assurance=unwrap(await client.auth.mfa.getAuthenticatorAssuranceLevel());
-    if(assurance.currentLevel==="aal2"){await openDashboard();return;}
+    if(isRecentMfa(assurance)){await openDashboard();return;}
     const factors=unwrap(await client.auth.mfa.listFactors());
     const verified=(factors.totp||[]).filter(f=>f.status==="verified");
     $("setup-panel").hidden=true;$("verify-panel").hidden=true;
@@ -67,13 +69,36 @@
     if(enrollment){$("qr").removeAttribute("src");$("qr").hidden=true;$("setup-secret").textContent="";$("setup-panel").hidden=true;}
     await openDashboard();
   });});
-  $("logout").addEventListener("click",()=>run(async()=>{
-    showLogin();const {error}=await client.auth.signOut({scope:"local"});if(error){status("Local dashboard cleared; sign-out could not be confirmed. Close this tab.");return;}
-    status("Signed out.");
-  }));
+  async function endSession(message) {
+    if(lockout)return;
+    lockout=true;showLogin();
+    try {
+      const {error}=await client.auth.signOut({scope:"local"});
+      if(error)throw error;
+      status(message);
+    } catch {
+      // A network failure must not leave a remembered browser session.
+      try { localStorage.removeItem("career-workspace-auth-v2"); } catch {}
+      status("Session cleared locally. Remote sign-out could not be confirmed. Reload before signing in.");
+    } finally {lockout=false;}
+  }
+  function checkExpiry(){
+    if(expiry && Date.now()>=expiry){void endSession("Your 24-hour session expired. Please sign in again.");}
+  }
+  $("logout").addEventListener("click",()=>run(()=>endSession("Signed out.")));
+  window.addEventListener("focus",checkExpiry);
+  document.addEventListener("visibilitychange",checkExpiry);
   $("theme").addEventListener("click",()=>{const light=document.documentElement.classList.toggle("light");$("theme").textContent=light?"Dark mode":"Light mode";});
   if(!client){status("Authentication library could not load. Check your connection and reload.");$("login-form").querySelector("button").disabled=true;return;}
   client.auth.onAuthStateChange(event=>{if(event==="SIGNED_OUT"){showLogin();}});
-  // Sessions are in memory only. Reloading the page requires a new login and MFA.
+  // Restore only a previously verified, still-recent session.
   showLogin();
+  run(async()=>{
+    status("Checking saved session…");
+    const saved=unwrap(await client.auth.getSession());
+    if(!saved?.session){status("");return;}
+    const aal=unwrap(await client.auth.mfa.getAuthenticatorAssuranceLevel());
+    if(!isRecentMfa(aal)){await endSession("Please sign in and verify again.");return;}
+    try{await openDashboard();}catch(e){await endSession("Saved session could not be verified. Please sign in again.");}
+  });
 })();

@@ -72,7 +72,7 @@ const Dashboard = (() => {
     const ticket=++generation;data=null;$("records").replaceChildren();$("metrics").replaceChildren();$("refresh").disabled=true;$("data-status").textContent="Loading private records…";
     try{
       const {data:aal,error:aalError}=await client.auth.mfa.getAuthenticatorAssuranceLevel();
-      if(aalError||aal?.currentLevel!=="aal2")throw new Error("MFA session is not verified.");
+      if(aalError||!isRecentMfa(aal))throw new Error("MFA session is not verified.");
       const {data:userData,error:userError}=await client.auth.getUser();
       if(userError||!userData?.user)throw new Error("Session could not be verified.");
       const uid=userData.user.id;
