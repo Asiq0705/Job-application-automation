@@ -1,0 +1,76 @@
+name: Test Telegram Notification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  telegram-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Send Telegram test message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import json
+          import urllib.request
+          import urllib.error
+
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+          if not re.fullmatch(r"\d+:[A-Za-z0-9_-]+", token):
+              raise SystemExit("Bot token missing or invalid")
+
+          if not re.fullmatch(r"[1-9]\d*", chat_id):
+              raise SystemExit("Chat ID missing or invalid")
+
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+          message = (
+              "Career Automation\n\n"
+              "Telegram connection successful!\n\n"
+              "Your notification system is working."
+          )
+
+          payload = json.dumps({
+              "chat_id": chat_id,
+              "text": message
+          }).encode()
+
+          request = urllib.request.Request(
+              url,
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          try:
+              opener = urllib.request.build_opener(NoRedirect())
+
+              with opener.open(request, timeout=30) as response:
+                  result = json.loads(response.read())
+
+              if not result.get("ok"):
+                  raise SystemExit("Telegram rejected the request")
+
+              print("Telegram notification sent successfully")
+
+          except urllib.error.HTTPError as error:
+              raise SystemExit(f"Telegram API error: HTTP {error.code}")
+
+          except Exception:
+              raise SystemExit("Telegram connection failed")
+          PY
