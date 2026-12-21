@@ -1,0 +1,143 @@
+
+name: Test Gmail Production Engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: career-job-research
+  cancel-in-progress: false
+
+jobs:
+  production-test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Load repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+
+      - name: Verify Python code
+        run: |
+          python3 -m py_compile backend/career_match.py
+          python3 -m py_compile backend/gmail_bridge.py
+          python3 -m py_compile backend/gmail_transfer.py
+
+      - name: Test career matching
+        run: python3 backend/career_match.py
+
+      - name: Test location routing
+        run: python3 backend/gmail_transfer.py --self-test
+
+      - name: Verify production API
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+          PYTHONPATH: backend
+          PYTHONUNBUFFERED: "1"
+
+        run: |
+          python3 - <<'PY'
+
+          import os
+          import re
+          import json
+          import urllib.request
+          import urllib.error
+
+          from gmail_bridge import API_ROOT, PUBLIC_KEY, NoRedirect
+          from gmail_transfer import read_pending
+          from job_ingestion import storage_health
+
+          secret = os.environ.get("CAREER_INGEST_KEY", "")
+
+          if not re.fullmatch(r"[0-9a-f]{64}", secret):
+              raise SystemExit("Missing or invalid secret.")
+
+          def test_request(key):
+
+              headers = {
+                  "apikey": PUBLIC_KEY,
+                  "Content-Type": "application/json"
+              }
+
+              if key is not None:
+                  headers["x-career-ingest-key"] = key
+
+              request = urllib.request.Request(
+                  API_ROOT + "career_hold_gmail_location_jobs",
+                  data=b'{"p_jobs":[]}',
+                  headers=headers,
+                  method="POST"
+              )
+
+              opener = urllib.request.build_opener(NoRedirect())
+
+              try:
+                  with opener.open(request, timeout=30) as response:
+                      return response.status, {}
+
+              except urllib.error.HTTPError as error:
+                  try:
+                      body = json.loads(error.read(4096))
+                  except Exception:
+                      body = {}
+
+                  return error.code, body
+
+              except Exception:
+                  raise SystemExit("API connection failed.") from None
+
+          for label, key in [
+              ("Missing key", None),
+              ("Invalid key", "0" * 64)
+          ]:
+
+              status, body = test_request(key)
+
+              if (
+                  status not in (401, 403)
+                  or not isinstance(body, dict)
+                  or body.get("code") != "42501"
+              ):
+                  raise SystemExit("Authorization test failed.")
+
+              print(label + ": PASSED")
+
+          status, body = test_request(secret)
+
+          if (
+              status != 400
+              or not isinstance(body, dict)
+              or body.get("code") != "P0001"
+              or body.get("message") != "Invalid location review batch size"
+          ):
+              raise SystemExit("Empty batch test failed.")
+
+          print("Valid key, empty batch: PASSED")
+          print("Location review API tests: 3/3 passed")
+
+          try:
+              records, remaining = read_pending(25, secret)
+              health = storage_health(secret, 30)
+          except Exception:
+              raise SystemExit("Production verification failed.") from None
+
+          print("=== PRODUCTION TEST SUMMARY ===")
+          print("Relevant pending jobs:", remaining)
+          print("Candidates retrieved:", len(records))
+          print("Main database jobs:", health["jobs"])
+          print("Main queue jobs:", health["waiting"])
+          print("Storage status:", health["status"])
+
+          print("No database changes made.")
+          print("No emails sent.")
+          print("No applications submitted.")
+          print("GMAIL PRODUCTION TEST COMPLETED.")
+
+          PY
