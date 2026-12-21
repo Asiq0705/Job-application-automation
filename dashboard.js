@@ -3,6 +3,8 @@ const Dashboard = (() => {
   const $ = id => document.getElementById(id);
   let data = null, view = "overview", generation = 0, expiry = 0, healthGeneration = 0, health = null, page = 0;
   const PAGE_SIZE = 30;
+  const PILOT_URL="https://jobs.ashbyhq.com/airbound/25b390f1-6cf8-4ea1-891b-75b9d3eb01dc";
+  const pilot=j=>typeof j?.job_url==="string"&&j.job_url.replace(/\/+$/,"")===PILOT_URL;
   let decisionPending = false;
   const decisionLabels = {undecided:"Undecided",selected:"Selected",review_later:"Review later",rejected:"Rejected"};
   const reviewLabels = {
@@ -29,7 +31,7 @@ const Dashboard = (() => {
     manual:["Manual applications","Open official application links and apply personally."],
     pending:["Pending verification","These portals have not been classified. No automated action is allowed."],
     applications:["Application history","Read-only tracking of your application methods and statuses."],
-    drafts:["Draft review","Review stored draft content. Editing, approval and sending are disabled."],
+    drafts:["Draft review","Edit and review the pilot draft. Approval is recorded locally; nothing is sent or submitted."],
     health:["System Health","Monitor recorded research executions, errors and scheduled-run freshness."]
   };
   const labels = {automatic:"Automatic eligible",manual:"Manual application",pending_verification:"Pending verification"};
@@ -143,8 +145,19 @@ const Dashboard = (() => {
       return;
     }
     if(view==="drafts"){
-      if(!drafts.length)return empty("No application drafts have been prepared.");
-      for(const d of pagination(drafts)){const card=node("div",null,"record");const j=jobMap.get(appMap.get(d.application_id)?.job_id);card.append(node("h3",j?val(j.job_title)+" · "+val(j.company):"Application draft"),node("p",val(d.draft_type)+" · Version "+val(d.version),"small"));if(d.recipient)card.append(node("p","Recipient: "+d.recipient));if(d.subject)card.append(node("p","Subject: "+d.subject));if(d.body)card.append(node("pre",d.body));if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));$("records").append(card);}
+      if(!drafts.length)return empty("No application drafts have been prepared. Open Selected jobs to prepare the Airbound pilot.");
+      for(const d of pagination(drafts)){
+        const card=node("div",null,"record"), a=appMap.get(d.application_id), j=jobMap.get(a?.job_id);
+        card.append(node("h3",j?val(j.job_title)+" · "+val(j.company):"Application draft"),
+          node("p",friendly(d.draft_type)+" · Version "+val(d.version)+" · "+friendly(a?.status),"small"));
+        if(d.recipient)card.append(node("p","Recipient: "+d.recipient));
+        if(d.subject)card.append(node("p","Subject: "+d.subject));
+        if(data.preparationEnabled&&pilot(j)&&d.draft_type==="portal"&&a?.application_method==="manual_portal"){
+          renderDraftControls(card,d,a,j);
+        }else if(d.body)card.append(node("pre",d.body));
+        if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));
+        $("records").append(card);
+      }
       return;
     }
     const category={automatic:"automatic",manual:"manual",pending:"pending_verification"}[view];
@@ -188,6 +201,7 @@ const Dashboard = (() => {
       if(footer.childNodes.length)card.append(footer);
       if(j.portal_type==="manual"&&!apply)card.append(node("p","No verified HTTPS application link is stored.","small"));
       renderDecision(card,j);
+      if(data.preparationEnabled&&j.decision_status==="selected"&&pilot(j))renderPreparation(card,j);
       $("records").append(card);
     }
   }
@@ -233,6 +247,83 @@ const Dashboard = (() => {
       $("data-status").textContent="Decision saved: "+decisionLabels[next]+". No application submitted.";
     }catch(e){if(current())$("data-status").textContent=e.message||"Decision not confirmed. Refresh before retrying.";}
     finally{if(current()){decisionPending=false;$("refresh").disabled=false;render();}}
+  }
+  function renderPreparation(card,j){
+    const area=node("div",null,"decision-controls");
+    area.append(node("h3","Manual application preparation"),node("p","Airbound pilot. Verify the original listing, including hands-on hardware requirements. Eligibility is not confirmed.","small"));
+    if(j.decision_locked){
+      const b=node("button","Open draft review","secondary");b.type="button";
+      b.addEventListener("click",()=>{view="drafts";page=0;render();});area.append(b);
+    }else if(relevant(j)&&j.status==="shortlisted"){
+      const label=node("label",null,"draft-confirm"), check=node("input");check.type="checkbox";check.disabled=decisionPending;
+      label.append(check,node("span","I want to prepare a manual draft for review, without submitting an application."));
+      const b=node("button","Prepare manual application draft","secondary select-job");b.type="button";b.disabled=true;
+      check.addEventListener("change",()=>{b.disabled=decisionPending||!check.checked;});
+      b.addEventListener("click",()=>{if(check.checked)void mutateDraft("career_prepare_manual_application",{p_job_id:j.id,p_expected_at:j.decision_at??null},"Draft prepared. No application submitted.");});
+      area.append(label,b);
+    }
+    card.append(area);
+  }
+  function renderDraftControls(card,d,a,j){
+    card.append(node("p","Personalised reference statement, not actual portal form answers. Verify qualifications and listing availability before applying.","small"));
+    const row=node("div",null,"decision-actions");
+    const act=(label,action,body=null,cls="")=>{
+      const b=node("button",label,"secondary "+cls);b.type="button";b.disabled=decisionPending;
+      b.addEventListener("click",()=>{
+        const value=typeof body==="function"?body():body;
+        if(value!==null&&(!value.trim()||value.length>6000)){$("data-status").textContent="Enter a draft of 1–6000 characters.";return;}
+        if(action==="approve"&&!window.confirm("Approve this saved draft only? Nothing will be sent or submitted."))return;
+        void mutateDraft("career_manage_manual_draft",{p_draft_id:d.id,p_expected_version:d.version,p_action:action,p_body:value},
+          ({save:"Draft saved.",request_review:"Draft saved and awaiting your approval.",approve:"Draft approved locally. Nothing submitted.",reopen:"Draft reopened for editing. Approval cleared."})[action]);
+      });row.append(b);
+    };
+    if(a.status==="draft_ready"){
+      const label=node("label","Application statement"), field=node("textarea");field.value=d.body??"";field.maxLength=6000;field.rows=9;field.disabled=decisionPending;field.setAttribute("aria-label","Application statement");
+      card.append(label,field);
+      act("Save edits","save",()=>field.value);
+      act("Request approval","request_review",()=>field.value,"select-job");
+    }else{
+      card.append(node("pre",d.body??""));
+      if(a.status==="awaiting_approval"){act("Approve saved draft","approve",null,"select-job");act("Return to editing","reopen");}
+      if(a.status==="approved"){
+        card.append(node("p","Approved draft only. Apply yourself through the original listing. No application has been submitted.","small"));
+        const link=safeLink(PILOT_URL,"Open official listing ↗");if(link)card.append(link);
+        act("Reopen draft / withdraw approval","reopen");
+      }
+    }
+    card.append(row);
+  }
+  async function mutateDraft(endpoint,args,success){
+    if(decisionPending||!data?.preparationEnabled||$("dashboard").hidden)return;
+    const ticket=generation;
+    const current=()=>generation===ticket&&data&&!$("dashboard").hidden;
+    const expired=()=>{clear();document.dispatchEvent(new Event("career-access-expired"));};
+    const token=readDevice();
+    if(!token||isIdle()||Date.now()>=expiry){expired();return;}
+    decisionPending=true;$("refresh").disabled=true;
+    // Disable existing controls without discarding unsaved editor text.
+    const controls=$("records").querySelectorAll("button,input,textarea");
+    const previouslyDisabled=Array.from(controls).map(el=>el.disabled);
+    controls.forEach(el=>el.disabled=true);
+    $("data-status").textContent="Saving private draft changes…";
+    try{
+      const {data:result,error}=await client.rpc(endpoint,{p_token:token,...args});
+      if(!current())return;
+      if(error)throw new Error("Draft change not confirmed. Refresh before retrying.");
+      if(!result||isIdle()||Date.now()>=expiry){expired();return;}
+      if(result.ok!==true){
+        if(result.reason==="already_prepared"){
+          view="drafts";page=0;await load();return;
+        }
+        $("data-status").textContent="Draft change blocked. Refresh and check the job or draft status.";
+        return;
+      }
+      if(typeof result.draft_id!=="string"||typeof result.application_id!=="string")throw new Error("Unexpected acknowledgement. Refresh before retrying.");
+      if(endpoint==="career_manage_manual_draft"&&(result.draft_id!==args.p_draft_id||result.version!==args.p_expected_version+1))throw new Error("Unexpected version. Refresh before retrying.");
+      view="drafts";page=0;
+      if(await load())$("data-status").textContent=success;
+    }catch(e){if(current())$("data-status").textContent=e.message||"Draft change not confirmed.";}
+    finally{if(current()){decisionPending=false;$("refresh").disabled=false;controls.forEach((el,i)=>el.disabled=previouslyDisabled[i]);}}
   }
   // The server supplies the clock and verifies the same trusted device token.
   // Never persist monitoring data, poll in the background, or render raw log HTML.
@@ -335,7 +426,7 @@ const Dashboard = (() => {
     try{
       const token=readDevice();
       if(!token)return false;
-      const {data:payload,error}=await client.rpc("career_read_dashboard_decisions",{p_token:token});
+      const {data:payload,error}=await client.rpc("career_read_dashboard_preparation",{p_token:token});
       if(ticket!==generation)return false;
       if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
       if(!payload)return false;
@@ -343,16 +434,17 @@ const Dashboard = (() => {
       if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
       if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
       data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
-        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,
+        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
         gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
     finally{if(ticket===generation)$("refresh").disabled=false;}
   }
   document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{
+    if(decisionPending)return;
     healthGeneration++;health=null;view=b.dataset.view;page=0;$("search").value="";$("gmail-filter").value="all";
     if(data){$("data-status").textContent="";render();if(view==="health")void loadHealth();}
   }));
-  $("search").addEventListener("input",()=>{page=0;render();});$("gmail-filter").addEventListener("change",()=>{page=0;render();});$("refresh").addEventListener("click",async()=>{if(!await load().catch(()=>false)){clear();document.dispatchEvent(new Event("career-access-expired"));}});
+  $("search").addEventListener("input",()=>{if(decisionPending)return;page=0;render();});$("gmail-filter").addEventListener("change",()=>{if(decisionPending)return;page=0;render();});$("refresh").addEventListener("click",async()=>{if(!await load().catch(()=>false)){clear();document.dispatchEvent(new Event("career-access-expired"));}});
   return {load,clear,expiresAt:()=>expiry};
 })();

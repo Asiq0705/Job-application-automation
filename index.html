@@ -6,10 +6,10 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js; style-src 'self'; img-src 'self' data:; connect-src https://akyvmnkosigyadculsus.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Career Workspace</title>
-  <link rel="stylesheet" href="./style.css?v=dashboard3">
+  <link rel="stylesheet" href="./style.css?v=dashboard4">
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
   <script defer src="./config.js"></script>
-  <script defer src="./dashboard.js?v=dashboard3"></script>
+  <script defer src="./dashboard.js?v=dashboard4"></script>
   <script defer src="./auth.js"></script>
 </head>
 <body>
@@ -30,7 +30,7 @@
       <aside><div class="sidebar-title">WORKSPACE</div><nav aria-label="Dashboard sections"><button data-view="overview" aria-current="page">All opportunities</button><button data-view="relevant">Career matches</button><button data-view="review">Career review</button><button data-view="selected">Selected jobs</button><button data-view="later">Review later</button><button data-view="rejected">Rejected jobs</button><button data-view="unsuitable">Unsuitable jobs</button><button data-view="india">India jobs</button><button data-view="international">International jobs</button><button data-view="gmail">Gmail staging</button><button data-view="automatic">Automatic applications</button><button data-view="manual">Manual applications</button><button data-view="pending">Pending verification</button><button data-view="applications">Application history</button><button data-view="drafts">Draft review</button><button data-view="health">System Health</button></nav><div class="side-bottom"><span class="secure-dot"></span> MFA verified<br><span class="muted small">Trusted device access</span></div></aside>
       <article class="main-panel">
         <div class="page-top"><div><div class="eyebrow">CAREER MANAGEMENT</div><h1 id="view-title">Overview</h1><p id="view-description" class="muted"></p></div><button id="refresh" class="secondary" type="button">Refresh data</button></div>
-        <div id="workspace-notice" class="notice">Job selection saves your decision only. No application is created, sent or submitted.</div>
+        <div id="workspace-notice" class="notice">Select jobs, prepare the Airbound pilot draft, and approve it locally. No emails or applications are sent or submitted.</div>
         <div id="metrics" class="metrics"></div><div id="filters" class="filters" hidden><label for="search" class="sr-only">Search opportunities</label><input id="search" type="search" placeholder="Search company, role or location"><div id="gmail-filter-wrap" hidden><label for="gmail-filter">Staging filter</label><select id="gmail-filter"><option value="all">All staged records</option><option value="unscreened">Awaiting screening</option><option value="uncertain">Uncertain relevance</option><option value="relevant">Relevant candidates</option><option value="not_relevant">Not relevant</option><option value="needs_review">Awaiting review</option><option value="incomplete">Incomplete metadata</option><option value="conflicting">Conflicting metadata</option><option value="location_holds">Location holds</option><option value="processed">Handed off</option></select></div></div>
         <p id="data-status" class="status" role="status" aria-live="polite"></p><div id="records"></div><div id="pagination" class="pagination" hidden></div>
       </article>

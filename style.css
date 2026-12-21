@@ -33,3 +33,9 @@
 .later-job{color:var(--warn)}
 .reject-job{color:var(--danger)}
 .eligibility-details{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg)}
+
+/* Application draft editor and explicit approval. */
+.record textarea{display:block;width:100%;resize:vertical;min-height:180px;padding:13px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+.record textarea:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.draft-confirm{display:flex;align-items:flex-start;gap:10px;margin:12px 0;font-weight:500}
+.draft-confirm input{width:18px;min-height:18px;height:18px;margin-top:4px;flex:none;accent-color:var(--accent)}
