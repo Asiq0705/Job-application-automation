@@ -60,11 +60,17 @@ def rpc(endpoint, payload, key, timeout=30):
 
     allowed = {
 
-        "career_read_gmail_screening",
+    "career_read_gmail_screening",
 
-        "career_record_gmail_screening"
+    "career_record_gmail_screening",
 
-    }
+    "career_read_gmail_pending",
+
+    "career_promote_gmail_jobs",
+
+    "career_hold_gmail_location_jobs"
+
+}
 
 
     if endpoint not in allowed:
