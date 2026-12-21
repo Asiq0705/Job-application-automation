@@ -16,52 +16,286 @@ jobs:
   research:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
 
     steps:
+
+      # =====================================
+      # LOAD REPOSITORY
+      # =====================================
+
       - name: Load repository
         id: checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
 
+      # =====================================
+      # GMAIL SCREENING AND TRANSFER
+      # =====================================
+
+      - name: Screen and transfer Gmail jobs
+        id: gmail
+        shell: bash
+        timeout-minutes: 5
+
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+          PYTHONPATH: backend
+          PYTHONUNBUFFERED: "1"
+
+        run: |
+          set -o pipefail
+
+          python3 - <<'PY' 2>&1 | tee "$RUNNER_TEMP/career-gmail.log"
+
+          import os
+          import re
+
+          from gmail_bridge import screen_pending
+          from gmail_transfer import transfer_pending
+          from job_ingestion import storage_health
+
+          BATCH_SIZE = 25
+          MAX_BATCHES = 4
+          TIMEOUT = 15
+
+          key = os.environ.get("CAREER_INGEST_KEY", "")
+
+          if not re.fullmatch(r"[0-9a-f]{64}", key):
+              raise SystemExit("Invalid ingestion credential.")
+
+          screening_totals = {
+              "examined": 0,
+              "accepted": 0,
+              "relevant": 0,
+              "uncertain": 0,
+              "not_relevant": 0,
+              "already_screened": 0
+          }
+
+          transfer_totals = {
+              "examined": 0,
+              "held": 0,
+              "already_held": 0,
+              "outside_location": 0,
+              "unverified_location": 0,
+              "transferred": 0,
+              "duplicates": 0,
+              "already_queued": 0,
+              "already_processed": 0
+          }
+
+          def check_storage():
+
+              health = storage_health(key, TIMEOUT)
+
+              if health["status"] == "critical":
+                  print("Gmail storage protection: paused")
+                  return False
+
+              print(
+                  "Gmail storage protection:",
+                  health["status"]
+              )
+
+              return True
+
+          def accumulate(totals, result):
+
+              if not isinstance(result, dict):
+                  raise RuntimeError("Invalid batch result.")
+
+              for field in totals:
+
+                  value = result.get(field)
+
+                  if type(value) is not int or value < 0:
+                      raise RuntimeError(
+                          "Invalid batch acknowledgement: " + field
+                      )
+
+                  totals[field] += value
+
+          paused = False
+
+          try:
+
+              # ===============================
+              # SCREEN GMAIL CANDIDATES
+              # ===============================
+
+              for batch in range(MAX_BATCHES):
+
+                  if not check_storage():
+                      paused = True
+                      break
+
+                  result = screen_pending(
+                      BATCH_SIZE,
+                      key,
+                      timeout=TIMEOUT
+                  )
+
+                  accumulate(screening_totals, result)
+
+                  print(
+                      "Gmail screening batch:",
+                      batch + 1
+                  )
+
+                  if result["examined"] == 0:
+                      break
+
+                  if result.get("remaining") == 0:
+                      break
+
+              # ===============================
+              # TRANSFER RELEVANT CANDIDATES
+              # ===============================
+
+              if not paused:
+
+                  for batch in range(MAX_BATCHES):
+
+                      if not check_storage():
+                          paused = True
+                          break
+
+                      result = transfer_pending(
+                          BATCH_SIZE,
+                          key,
+                          timeout=TIMEOUT
+                      )
+
+                      accumulate(transfer_totals, result)
+
+                      print(
+                          "Gmail transfer batch:",
+                          batch + 1
+                      )
+
+                      if result["examined"] == 0:
+                          break
+
+                      if result.get("remaining") == 0:
+                          break
+
+          except (Exception, SystemExit) as error:
+
+              print(
+                  "Gmail processing stopped:",
+                  type(error).__name__
+              )
+
+              raise SystemExit(
+                  "Gmail processing requires review. "
+                  "Confirmed database records are retained."
+              ) from None
+
+          finally:
+
+              print("=== GMAIL SCREENING SUMMARY ===")
+
+              for field, value in screening_totals.items():
+                  print("Screening " + field + ":", value)
+
+              print("=== GMAIL TRANSFER SUMMARY ===")
+
+              for field, value in transfer_totals.items():
+                  print("Transfer " + field + ":", value)
+
+              print(
+                  "Gmail ingestion paused:",
+                  "yes" if paused else "no"
+              )
+
+              print("No emails modified.")
+              print("No applications submitted.")
+
+          print("GMAIL PROCESSING COMPLETED.")
+
+          PY
+
+      # =====================================
+      # EMPLOYER RESEARCH AND MAIN INGESTION
+      # =====================================
+
       - name: Research, screen and insert jobs
         id: research
+
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+
         shell: bash
         timeout-minutes: 7
+
         env:
           CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
           PYTHONUNBUFFERED: "1"
+
         run: |
           set -o pipefail
+
           python3 backend/job_ingestion.py 2>&1 | tee "$RUNNER_TEMP/career-research.log"
+
+      # =====================================
+      # SAVE SYSTEM LOG
+      # =====================================
 
       - name: Save automation log
         id: system_log
+
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+
         env:
           CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
-          RESEARCH_STATUS: ${{ steps.research.outcome }}
-        run: python3 backend/system_log.py
+
+          RESEARCH_STATUS: ${{ steps.gmail.outcome == 'success' && steps.research.outcome == 'success' && 'success' || 'failure' }}
+
+        run: |
+          python3 backend/system_log.py
+
+      # =====================================
+      # TELEGRAM NOTIFICATION
+      # =====================================
 
       - name: Send Telegram notification
+
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RESEARCH_STATUS: ${{ steps.research.outcome }}
+
+          RESEARCH_STATUS: ${{ steps.gmail.outcome == 'success' && steps.research.outcome == 'success' && 'success' || 'failure' }}
+
           LOG_STATUS: ${{ steps.system_log.outcome }}
+
         run: |
           python3 backend/telegram_notify.py
+
           if [ "$LOG_STATUS" != "success" ]; then
+
             PYTHONPATH=backend python3 -c 'from telegram_notify import send_message; send_message("WARNING: Supabase system logging failed. Check GitHub Actions.")'
+
           fi
 
+      # =====================================
+      # CHECK PARTIAL SOURCE FAILURES
+      # =====================================
+
       - name: Check for partial source failures
+
         if: ${{ !cancelled() && steps.research.outcome == 'success' }}
+
         shell: bash
+
         run: |
           if grep -q "retrieval failed" "$RUNNER_TEMP/career-research.log"; then
+
             echo "One or more career sources failed."
+
             exit 1
+
           fi
