@@ -414,7 +414,7 @@ def notify_research():
 
         f"Research-only employers: {research_only if research_log else 'Unavailable'}\n"
 
-        f"Zero-listing sources: {zero_listings if research_log else 'Unavailable'}\n"
+        f"Sources returning zero candidates/listings: {zero_listings if research_log else 'Unavailable'}\n"
 
         f"Source failures: {errors if research_log else 'Unavailable'}\n"
 

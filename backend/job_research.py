@@ -2,6 +2,7 @@ import json
 import re
 import html
 import urllib.request
+import urllib.error
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
@@ -51,24 +52,48 @@ def safe_url(value):
 
 
 def fetch_json(url, deadline=None):
-    remaining = 15 if deadline is None else deadline - time.monotonic()
-    if remaining < 1:
-        raise TimeoutError("Research budget reached")
+    # Public APIs only. A single bounded retry for transient problems,
+    # never retry authorization or access-denied responses.
+    if deadline is None:
+        deadline = time.monotonic() + 25
+
     request = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "CareerWorkspaceResearch/1.0",
+            "User-Agent": "CareerWorkspaceResearch/1.1",
             "Accept": "application/json"
         }
     )
-
-    with urllib.request.urlopen(request, timeout=min(12, remaining)) as response:
-        data = response.read(20_000_001)
-
-    if len(data) > 20_000_000:
-        raise ValueError("Response too large")
-
-    return json.loads(data)
+    for attempt in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
+            raise TimeoutError("Research budget reached")
+        try:
+            with urllib.request.urlopen(request, timeout=min(12, remaining)) as response:
+                data = response.read(20_000_001)
+            if len(data) > 20_000_000:
+                raise ValueError("Response too large")
+            return json.loads(data)
+        except urllib.error.HTTPError as error:
+            if attempt or error.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            retry_after = error.headers.get("Retry-After")
+            # Do not ignore a server's rate-limit instruction.
+            if retry_after is not None:
+                if not retry_after.isdigit() or int(retry_after) > 2:
+                    raise
+                delay = max(1, int(retry_after))
+            else:
+                if error.code == 429:
+                    raise
+                delay = 1
+            if deadline - time.monotonic() < delay + 1:
+                raise
+            time.sleep(delay)
+        except (TimeoutError, urllib.error.URLError, ConnectionError):
+            if attempt or deadline - time.monotonic() < 2:
+                raise
+            time.sleep(1)
 
 
 def fetch_jobs(source, deadline=None):
@@ -131,6 +156,56 @@ def fetch_jobs(source, deadline=None):
             for job in data
         ]
 
+    if kind == "ashby":
+        data = fetch_json(
+            "https://api.ashbyhq.com/posting-api/job-board/" + board,
+            deadline
+        )
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+            raise ValueError("Invalid Ashby job board response")
+
+        output = []
+        for job in data["jobs"]:
+            if not isinstance(job, dict) or job.get("isListed") is not True:
+                continue
+
+            # Preserve secondary locations rather than falsely assuming the
+            # primary country is the only possible job location.
+            primary = clean(job.get("location"))
+            address = (job.get("address") or {}).get("postalAddress") or {}
+            country = clean(address.get("addressCountry"))
+            if country and country.casefold() not in primary.casefold():
+                primary = ", ".join(v for v in (primary, country) if v)
+            locations = [primary] if primary else []
+            for alternate in job.get("secondaryLocations") or []:
+                if not isinstance(alternate, dict):
+                    continue
+                loc = clean(alternate.get("location"))
+                country = clean((alternate.get("address") or {}).get("addressCountry"))
+                if country and country.casefold() not in loc.casefold():
+                    loc = ", ".join(v for v in (loc, country) if v)
+                if loc and loc not in locations:
+                    locations.append(loc)
+
+            url = job.get("jobUrl", "")
+            if not safe_url(url):
+                continue
+            title = clean(job.get("title"))
+            if not title:
+                continue
+
+            output.append({
+                "company": company,
+                "job_title": title,
+                "location": " | ".join(locations),
+                "job_url": url,
+                "application_url": job.get("applyUrl") or url,
+                "job_description": clean(job.get("descriptionPlain") or job.get("descriptionHtml")),
+                "source": "Ashby"
+            })
+        print(f"{company}: Ashby public postings={len(data['jobs'])}; listed usable postings={len(output)}", flush=True)
+        return output
+
     if kind == "smartrecruiters":
         return fetch_smartrecruiters(source, deadline)
 
@@ -149,23 +224,32 @@ def fetch_smartrecruiters(source, deadline):
     completed_pages = 0
     for country in source["countries"]:
         offset = 0
+        country_complete = False
         while True:
             try:
                 data = fetch_json(base + "?" + urlencode({"country": country, "limit": 100, "offset": offset}), deadline)
                 page = data["content"]
                 if not isinstance(page, list):
                     raise ValueError("Invalid postings format")
+                total = data.get("totalFound")
+                if type(total) is not int or total < 0:
+                    raise ValueError("Invalid postings total")
                 completed_pages += 1
             except Exception:
                 failed = True
                 break
             listings.extend((country, job) for job in page if isinstance(job, dict))
             offset += len(page)
-            if not page or offset >= int(data.get("totalFound", offset)):
+            if offset >= total:
+                country_complete = True
+                break
+            if not page:
+                failed = True
                 break
             if offset >= 1000:
                 failed = True
                 break
+        print(f"{source['company']}: SmartRecruiters country={country}; postings received={offset}; complete={'yes' if country_complete else 'no'}", flush=True)
     if not completed_pages:
         raise RuntimeError("No listing pages received")
     output = []
@@ -185,6 +269,7 @@ def fetch_smartrecruiters(source, deadline):
         location = ", ".join(dict.fromkeys(p for p in parts if p))
         url = "https://jobs.smartrecruiters.com/" + board + "/" + identifier
         output.append({"company": source["company"], "job_title": title, "location": location, "job_url": url, "application_url": url, "job_description": "", "source": "SmartRecruiters", "_id": identifier})
+    print(f"{source['company']}: SmartRecruiters raw regional postings={len(listings)}; matched titles={len(output)}", flush=True)
     # Important: prioritize preferred locations and early career for description retrieval.
     output.sort(key=lambda j: (not bool(re.search(r"chennai|bangalore|bengaluru|kerala|kochi|trivandrum|thiruvananthapuram", j["location"], re.I)), not bool(EARLY_CAREER.search(j["job_title"])), j["job_title"]))
     for job in output:
@@ -227,6 +312,7 @@ def collect_jobs():
                 jobs = future.result()
                 successful += 1
                 print(f"{company}: {len(jobs)} listings retrieved", flush=True)
+                before = len(matches)
                 for job in jobs:
                     title = job["job_title"]
                     url = job["job_url"]
@@ -239,6 +325,7 @@ def collect_jobs():
                     seen.add(url.rstrip("/"))
                     job["match_reason"] = "Relevant engineering field. Eligibility requires verification."
                     matches.append(job)
+                print(f"{company}: candidates after title and URL screening={len(matches)-before}", flush=True)
             except Exception as error:
                 print(f"{company}: retrieval failed ({type(error).__name__})", flush=True)
     if successful == 0:

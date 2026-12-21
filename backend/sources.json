@@ -99,13 +99,15 @@
   },
   {
     "company": "LAT Aerospace",
-    "type": "research_only",
-    "url": "https://jobs.ashbyhq.com/lat"
+    "type": "ashby",
+    "url": "https://jobs.ashbyhq.com/lat",
+    "board": "lat"
   },
   {
     "company": "Airbound",
-    "type": "research_only",
-    "url": "https://jobs.ashbyhq.com/airbound"
+    "type": "ashby",
+    "url": "https://jobs.ashbyhq.com/airbound",
+    "board": "airbound"
   },
   {
     "company": "Pixxel",
@@ -119,8 +121,9 @@
   },
   {
     "company": "The Exploration Company",
-    "type": "research_only",
-    "url": "https://jobs.ashbyhq.com/the-exploration-company"
+    "type": "ashby",
+    "url": "https://jobs.ashbyhq.com/the-exploration-company",
+    "board": "the-exploration-company"
   },
   {
     "company": "Quest Global",
@@ -267,5 +270,35 @@
     "type": "research_only",
     "url": "https://careers.etihadengineering.com/en/sites/careers",
     "research_region": "UAE"
+  },
+  {
+    "company": "Stoke Space",
+    "type": "greenhouse",
+    "board": "stokespacetechnologies",
+    "url": "https://job-boards.greenhouse.io/stokespacetechnologies"
+  },
+  {
+    "company": "Analog",
+    "type": "ashby",
+    "board": "analog",
+    "url": "https://jobs.ashbyhq.com/analog"
+  },
+  {
+    "company": "Vast",
+    "type": "greenhouse",
+    "board": "vast",
+    "url": "https://job-boards.greenhouse.io/vast"
+  },
+  {
+    "company": "Astranis",
+    "type": "greenhouse",
+    "board": "astranis",
+    "url": "https://job-boards.greenhouse.io/astranis"
+  },
+  {
+    "company": "Varda Space Industries",
+    "type": "greenhouse",
+    "board": "vardaspace",
+    "url": "https://job-boards.greenhouse.io/vardaspace"
   }
 ]
