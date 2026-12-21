@@ -3,10 +3,24 @@ const Dashboard = (() => {
   const $ = id => document.getElementById(id);
   let data = null, view = "overview", generation = 0, expiry = 0, healthGeneration = 0, health = null, page = 0;
   const PAGE_SIZE = 30;
+  let decisionPending = false;
+  const decisionLabels = {undecided:"Undecided",selected:"Selected",review_later:"Review later",rejected:"Rejected"};
+  const reviewLabels = {
+    previously_flagged_unsuitable:"Previously flagged unsuitable",
+    location_verification_required:"Location verification required",
+    visa_relocation_review:"Visa and relocation review",
+    description_required:"Job description required",
+    requirements_review:"Experience or other requirements need review",
+    potential_early_career_match:"Potential early-career match",
+    general_eligibility_review:"General eligibility review"
+  };
   const headings = {
     overview:["All opportunities","Browse the jobs stored in your private database."],
     relevant:["Career matches","Explicitly matched to your profile. Requirements and availability still need verification."],
     review:["Career review","Unscreened or uncertain career relevance. These are not rejected."],
+    selected:["Selected jobs","Your chosen opportunities. Selection is not an application."],
+    later:["Review later","Jobs you have saved for a later decision."],
+    rejected:["Rejected jobs","Your rejected opportunities. You can undo a decision if the job is unlocked."],
     unsuitable:["Unsuitable jobs","Career mismatch or location/eligibility exclusion. Records are retained."],
     india:["India jobs","Jobs classified as India. Location and eligibility still need verification."],
     international:["International jobs","Overseas opportunities. Visa and relocation support are not assumed."],
@@ -30,7 +44,7 @@ const Dashboard = (() => {
   };
   const empty = text => $("records").append(node("div",text,"empty muted"));
   function clear() {
-    generation++;healthGeneration++;health=null;data=null;expiry=0;view="overview";page=0;$("search").value="";$("gmail-filter").value="all";$("pagination").replaceChildren();$("pagination").hidden=true;$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
+    generation++;healthGeneration++;decisionPending=false;health=null;data=null;expiry=0;view="overview";page=0;$("search").value="";$("gmail-filter").value="all";$("pagination").replaceChildren();$("pagination").hidden=true;$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
   }
   const friendly = value => val(value).replaceAll("_"," ");
   const unsuitable = j => j.career_relevance==="not_relevant" || j.eligibility_category==="not_suitable";
@@ -115,6 +129,8 @@ const Dashboard = (() => {
       ["Career review","review",jobs.filter(careerReview).length],["Unsuitable","unsuitable",jobs.filter(unsuitable).length],
       ["India jobs","india",jobs.filter(inIndia).length],["International","international",jobs.filter(abroad).length]
     ])metric(label,stats?.[key]??local);
+    metric("Selected jobs (loaded)",jobs.filter(j=>j.decision_status==="selected").length);
+    metric("Review later (loaded)",jobs.filter(j=>j.decision_status==="review_later").length);
     metric("Recorded applications (loaded)",applications.length);
     metric("Drafts (loaded)",drafts.length);
     $("filters").hidden=["applications","drafts"].includes(view);
@@ -132,7 +148,8 @@ const Dashboard = (() => {
       return;
     }
     const category={automatic:"automatic",manual:"manual",pending:"pending_verification"}[view];
-    const filter={relevant,review:careerReview,unsuitable,india:inIndia,international:abroad}[view];
+    const filter={relevant,review:careerReview,unsuitable,india:inIndia,international:abroad,
+      selected:j=>j.decision_status==="selected",later:j=>j.decision_status==="review_later",rejected:j=>j.decision_status==="rejected"}[view];
     const search=$("search").value.trim().toLowerCase();
     const filtered=jobs.filter(j=>(!category||j.portal_type===category)&&(!filter||filter(j))&&[j.company,j.job_title,j.location,j.source,j.country].some(x=>String(x??"").toLowerCase().includes(search)));
     if(!data.upgraded)$("records").append(node("p","Extended job and Gmail fields are unavailable until the dashboard SQL upgrade is installed.","window-note"));
@@ -150,6 +167,18 @@ const Dashboard = (() => {
         node("p","Decision: "+friendly(j.decision_status)+" · Source: "+val(j.source),"small"));
       if(j.career_relevance_reason)card.append(node("p",j.career_relevance_reason));
       if(j.eligibility_notes)card.append(node("p",j.eligibility_notes,"small"));
+      if(j.eligibility_review&&typeof j.eligibility_review==="object"){
+        const r=j.eligibility_review, details=node("details",null,"eligibility-details");
+        details.append(node("summary","Eligibility review: "+(reviewLabels[r.review_priority]||"Not available")));
+        const rows=[["Description coverage",r.description_status==="possibly_truncated"?"Possibly truncated":friendly(r.description_status)],
+          ["Early-career signal",r.early_career_signal===true?"Detected":"Not detected"],
+          ["Senior-title signal",r.senior_title_signal===true?"Detected":"Not detected"],
+          ["Experience wording",r.experience_evidence],["Advanced-degree wording",r.advanced_degree_evidence],
+          ["Work authorization wording",r.authorization_evidence],["Student requirement wording",r.student_requirement_evidence]];
+        for(const [label,value] of rows)if(value)details.append(node("p",label+": "+value,"small"));
+        details.append(node("p","Preliminary signals only. Verify full requirements and current availability before applying.","small"));
+        card.append(details);
+      }
       if(j.match_reason)card.append(node("p",j.match_reason));
       if(j.restriction_reason)card.append(node("p","Restriction: "+j.restriction_reason,"small"));
       if(j.job_description){const details=node("details");details.append(node("summary","Job description"),node("pre",j.job_description));card.append(details);}
@@ -158,8 +187,52 @@ const Dashboard = (() => {
       const apply=safeLink(j.application_url,j.portal_type==="manual"?"Open application portal ↗":"View application portal ↗");if(apply&&j.portal_type!=="pending_verification")footer.append(apply);
       if(footer.childNodes.length)card.append(footer);
       if(j.portal_type==="manual"&&!apply)card.append(node("p","No verified HTTPS application link is stored.","small"));
+      renderDecision(card,j);
       $("records").append(card);
     }
+  }
+  function renderDecision(card,j){
+    if(!data.decisionEnabled)return;
+    const controls=node("div",null,"decision-controls");
+    const current=decisionLabels[j.decision_status]||"Unknown";
+    controls.append(node("span","Your decision: "+current,"decision-label"));
+    if(j.decision_locked===true){controls.append(node("p","Decision locked: job closed or application already recorded.","small"));card.append(controls);return;}
+    if(!Object.hasOwn(decisionLabels,j.decision_status))return;
+    const row=node("div",null,"decision-actions");
+    for(const [value,label,cls] of [["selected","Select job","select-job"],["review_later","Review later","later-job"],["rejected","Reject","reject-job"],["undecided","Undo decision","undo-job"]]){
+      if(value===j.decision_status || (value==="undecided"&&j.decision_status==="undecided"))continue;
+      const b=node("button",label,"secondary "+cls);b.type="button";b.disabled=decisionPending;
+      b.addEventListener("click",()=>void saveDecision(j,value));row.append(b);
+    }
+    controls.append(row);card.append(controls);
+  }
+  async function saveDecision(j,next){
+    if(decisionPending||!data?.decisionEnabled||$("dashboard").hidden)return;
+    const session=generation;
+    const current=()=>session===generation&&data&&!$("dashboard").hidden;
+    const expired=()=>{clear();document.dispatchEvent(new Event("career-access-expired"));};
+    const token=readDevice();
+    if(!token||isIdle()||Date.now()>=expiry){expired();return;}
+    decisionPending=true;$("refresh").disabled=true;render();
+    $("data-status").textContent="Saving decision…";
+    try{
+      const {data:result,error}=await client.rpc("career_set_job_decision",{
+        p_token:token,p_job_id:j.id,p_decision:next,p_expected_decision:j.decision_status,
+        p_expected_at:j.decision_at??null
+      });
+      if(!current())return;
+      if(error)throw new Error("Decision was not confirmed. Refresh before retrying.");
+      if(!result){expired();return;}
+      if(isIdle()||Date.now()>=expiry){expired();return;}
+      if(result.ok!==true){
+        $("data-status").textContent=result.reason==="conflict"?"Decision changed elsewhere. Refresh and try again.":"This decision cannot be changed. Refresh to check its status.";
+        return;
+      }
+      if(result.id!==j.id||result.decision_status!==next||typeof result.decision_at!=="string")throw new Error("Unexpected response. Refresh before retrying.");
+      j.decision_status=result.decision_status;j.decision_at=result.decision_at;j.status=result.status;
+      $("data-status").textContent="Decision saved: "+decisionLabels[next]+". No application submitted.";
+    }catch(e){if(current())$("data-status").textContent=e.message||"Decision not confirmed. Refresh before retrying.";}
+    finally{if(current()){decisionPending=false;$("refresh").disabled=false;render();}}
   }
   // The server supplies the clock and verifies the same trusted device token.
   // Never persist monitoring data, poll in the background, or render raw log HTML.
@@ -258,11 +331,11 @@ const Dashboard = (() => {
     }catch(e){if(current()){$("data-status").textContent=e.message||"Monitoring data unavailable.";}}
   }
   async function load(){
-    const ticket=++generation;healthGeneration++;health=null;data=null;$("records").replaceChildren();$("metrics").replaceChildren();$("refresh").disabled=true;$("data-status").textContent="Loading private records…";
+    const ticket=++generation;healthGeneration++;decisionPending=false;health=null;data=null;$("records").replaceChildren();$("metrics").replaceChildren();$("refresh").disabled=true;$("data-status").textContent="Loading private records…";
     try{
       const token=readDevice();
       if(!token)return false;
-      const {data:payload,error}=await client.rpc("career_read_dashboard",{p_token:token});
+      const {data:payload,error}=await client.rpc("career_read_dashboard_decisions",{p_token:token});
       if(ticket!==generation)return false;
       if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
       if(!payload)return false;
@@ -270,7 +343,7 @@ const Dashboard = (() => {
       if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
       if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
       data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
-        upgraded:payload.dashboard_version===2,
+        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
         gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}

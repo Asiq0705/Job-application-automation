@@ -24,3 +24,12 @@
 .pagination{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center;margin:20px 0}
 #gmail-filter-wrap label{margin-top:12px}
 .metric .small{margin:6px 0 0}
+
+/* Explicit job decisions; no application side effects. */
+.decision-controls{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.decision-label{font-weight:600;font-size:13px}
+.decision-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.select-job{color:var(--green);border-color:var(--green)}
+.later-job{color:var(--warn)}
+.reject-job{color:var(--danger)}
+.eligibility-details{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg)}
