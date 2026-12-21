@@ -1,5 +1,6 @@
 """Stage jobs durably, then process the queue with the existing ingestion RPC."""
 import json
+import math
 import os
 import re
 import time
@@ -26,7 +27,7 @@ class ApiFailure(Exception):
 
 
 def request_rpc(endpoint, payload, key, timeout):
-    if endpoint not in {"career_queue_jobs", "career_process_queue"}:
+    if endpoint not in {"career_queue_jobs", "career_process_queue", "career_storage_health"}:
         raise ApiFailure("Unknown endpoint")
     headers = {"apikey": PUBLISHABLE_KEY, "Content-Type": "application/json"}
     if key is not None:
@@ -49,6 +50,7 @@ def verify_queue_api(timeout):
     for endpoint, payload in (
         ("career_queue_jobs", {"p_jobs": []}),
         ("career_process_queue", {"p_limit": 0}),
+        ("career_storage_health", {}),
     ):
         for invalid_key in (None, "0" * 64):
             try:
@@ -64,7 +66,7 @@ def verify_queue_api(timeout):
                     continue
                 raise ApiFailure("Queue authorization check returned unexpected rejection") from None
             raise ApiFailure("Queue authorization check unexpectedly accepted request")
-    print("Queue API HTTP authorization tests: 4 passed", flush=True)
+    print("Queue and storage API HTTP authorization tests: 6 passed", flush=True)
 
 
 def job_payload(job):
@@ -118,6 +120,35 @@ def process_batch(limit, key, timeout):
     return inserted, duplicated, failed, waiting, capped
 
 
+class StoragePause(Exception):
+    pass
+
+
+def storage_health(key, timeout):
+    data = request_rpc("career_storage_health", {}, key, timeout)
+    if not isinstance(data, dict):
+        raise ApiFailure("Unexpected storage response")
+    used = nonnegative_int(data, "database_bytes")
+    limit = nonnegative_int(data, "database_limit_bytes")
+    waiting = nonnegative_int(data, "waiting_jobs")
+    jobs = nonnegative_int(data, "total_jobs")
+    daily = nonnegative_int(data, "daily_insertions")
+    pct = data.get("usage_percent")
+    state = data.get("status")
+    if (limit != 500000000 or type(pct) not in (int, float)
+            or not math.isfinite(pct) or pct < 0
+            or abs(pct - used * 100 / limit) > 0.011
+            or state != ("critical" if pct >= 85 else "warning" if pct >= 70 else "normal")):
+        raise ApiFailure("Unexpected storage monitoring response")
+    # Raw bytes and the server's rounded status must both permit writes.
+    if used >= limit * 85 // 100:
+        state = "critical"
+    elif used >= limit * 70 // 100 and state == "normal":
+        state = "warning"
+    return {"used": used, "limit": limit, "waiting": waiting,
+            "jobs": jobs, "daily": daily, "pct": pct, "status": state}
+
+
 def main():
     key = os.environ.get("CAREER_INGEST_KEY", "")
     if not re.fullmatch(r"[0-9a-f]{64}", key):
@@ -135,20 +166,53 @@ def main():
     try:
         verify_queue_api(timeout)
     except errors:
-        raise SystemExit("Queue API HTTP authorization tests failed; no authorized requests made") from None
+        print("Storage status: unavailable", flush=True)
+        print("Ingestion paused: yes", flush=True)
+        raise SystemExit("API HTTP authorization tests failed; no authorized requests made") from None
 
     failure = False
+    paused = False
+    monitor_failed = False
+    health = None
+    waiting = None
     jobs = []
+    candidates = []
+    stop_reason = None
+    research_skipped = False
+
+    def check_storage():
+        nonlocal health, waiting, monitor_failed, paused, stop_reason
+        try:
+            health = storage_health(key, timeout())
+            waiting = health["waiting"]
+        except errors:
+            monitor_failed = True
+            paused = True
+            stop_reason = "Storage check unavailable; ingestion suspended"
+            raise ApiFailure("Storage check unavailable") from None
+        if health["status"] == "critical":
+            paused = True
+            stop_reason = "85 percent storage threshold reached; ingestion suspended"
+            raise StoragePause(stop_reason)
+
     try:
-        jobs = screen_jobs(collect_jobs())
-    except Exception:
-        # Still process existing queue even if all sources fail.
-        print("Job research retrieval failed; processing existing queue", flush=True)
-        failure = True
+        check_storage()
+    except StoragePause:
+        research_skipped = True
+    except ApiFailure:
+        failure = research_skipped = True
+
+    if not research_skipped:
+        try:
+            jobs = screen_jobs(collect_jobs())
+        except Exception:
+            print("Job research retrieval failed; processing existing queue", flush=True)
+            failure = True
 
     excluded = [j for j in jobs if j["location_group"] == "other_india"]
     candidates = [j for j in jobs if j["location_group"] != "other_india"]
     priority = sum(j["eligibility"] == "priority" for j in candidates)
+    print(f"Research skipped for storage protection: {'yes' if research_skipped else 'no'}", flush=True)
     print(f"Priority jobs found: {priority}", flush=True)
     print(f"Jobs awaiting further review: {len(candidates) - priority}", flush=True)
     print(f"Outside preferred India locations: {len(excluded)}", flush=True)
@@ -157,32 +221,34 @@ def main():
     print(f"Unclassified locations: {sum(j['location_group'] == 'unknown' for j in candidates)}", flush=True)
 
     acknowledged = staged = inserted = duplicates = failed = 0
-    waiting = None
-    stop_reason = None
 
-    # Persist all newly discovered candidates before draining the queue.
-    for start in range(0, len(candidates), BATCH_SIZE):
-        try:
-            batch = [job_payload(j) for j in candidates[start:start + BATCH_SIZE]]
-            q, d, waiting = stage_batch(batch, key, timeout())
-            acknowledged += len(batch)
-            staged += q
-            duplicates += d
-        except errors + (KeyError, TypeError):
-            print("Queue staging stopped; one or more candidates not confirmed saved", flush=True)
-            waiting = None
-            failure = True
-            break
+    # Check the storage budget before every write batch.
+    if not paused:
+        for start in range(0, len(candidates), BATCH_SIZE):
+            try:
+                check_storage()
+                batch = [job_payload(j) for j in candidates[start:start + BATCH_SIZE]]
+                q, d, waiting = stage_batch(batch, key, timeout())
+                acknowledged += len(batch)
+                staged += q
+                duplicates += d
+            except StoragePause:
+                break
+            except errors + (KeyError, TypeError):
+                print("Queue staging stopped; one or more candidates not confirmed saved", flush=True)
+                waiting = None
+                failure = True
+                break
 
-    # Existing and newly queued jobs use the same rolling database limit.
     processed_once = False
-    while inserted < PILOT_LIMIT:
+    while not paused and inserted < PILOT_LIMIT:
         if deadline - time.monotonic() < 5:
             stop_reason = "Execution budget reached"
             break
         if waiting == 0 and processed_once:
             break
         try:
+            check_storage()
             limit = min(BATCH_SIZE, PILOT_LIMIT - inserted)
             i, d, f, waiting, capped = process_batch(limit, key, timeout())
             processed_once = True
@@ -199,6 +265,8 @@ def main():
                 if f == 0:
                     failure = True
                 break
+        except StoragePause:
+            break
         except errors:
             print("Queue processing request failed; check database before retry", flush=True)
             waiting = None
@@ -206,6 +274,17 @@ def main():
             break
     if inserted >= PILOT_LIMIT:
         stop_reason = "Per-run insertion budget reached"
+
+    # Obtain current totals after the final batch, if there is time.
+    final_checked = False
+    if not paused and deadline - time.monotonic() >= 5:
+        try:
+            check_storage()
+            final_checked = True
+        except StoragePause:
+            final_checked = True
+        except ApiFailure:
+            failure = True
 
     unconfirmed = len(candidates) - acknowledged
     print("\n--- INGESTION SUMMARY ---")
@@ -215,12 +294,20 @@ def main():
     print(f"Waiting jobs: {waiting if waiting is not None else 'Unavailable'}")
     print(f"Queue processing failures: {failed}")
     print(f"Deferred candidates: {unconfirmed}")
+    print(f"Storage status: {'unavailable' if monitor_failed or health is None else health['status']}")
+    print(f"Ingestion paused: {'yes' if paused else 'no'}")
+    if health is not None:
+        print(f"Storage used MB: {health['used'] / 1000000:.2f}")
+        print(f"Storage usage percent: {health['pct']:.2f}")
+        print(f"Storage total jobs: {health['jobs']}")
+        print(f"Storage daily insertions: {health['daily']}")
+        print(f"Storage measurement: {'end of run' if final_checked else 'last successful check'}")
     if stop_reason:
         print(stop_reason)
     if unconfirmed:
         print("Some research candidates are not confirmed saved; rediscovery is best effort.")
     print("No applications submitted.")
-    if failure or failed or unconfirmed:
+    if failure or failed or unconfirmed or monitor_failed:
         raise SystemExit("Research or queue work needs review")
 
 

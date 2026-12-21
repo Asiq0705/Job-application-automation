@@ -90,6 +90,30 @@ def notify_research():
     if status == "success" and not errors and waiting.isdigit() and int(waiting) > 0:
         heading = "⚠️ Job research completed; waiting queue retained"
 
+    def field(label):
+        match = re.search(r"^" + re.escape(label) + r": ([^\r\n]+)$", log, re.M)
+        return match.group(1) if match else "Unavailable"
+
+    storage_state = field("Storage status")
+    storage_paused = field("Ingestion paused")
+    if storage_state == "critical":
+        heading = "🚨 Storage critical — job ingestion paused"
+    elif storage_state == "unavailable" and storage_paused == "yes":
+        heading = "⚠️ Storage check unavailable — ingestion paused"
+    elif storage_state == "warning" and status == "success":
+        heading = "⚠️ Storage usage warning — research completed"
+    storage_detail = (
+        f"\nDatabase: {field('Storage used MB')} MB / 500 MB\n"
+        f"Storage usage: {field('Storage usage percent')}%\n"
+        f"Storage status: {storage_state}\n"
+        f"Ingestion paused: {storage_paused}\n"
+        f"Research skipped: {field('Research skipped for storage protection')}\n"
+        f"Stored jobs (last check): {count('Storage total jobs')}\n"
+        f"24-hour insertions (last check): {count('Storage daily insertions')} / 1000\n"
+        f"Storage measurement: {field('Storage measurement')}\n"
+        f"Workflow outcome: {status}\n"
+    )
+
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
 
@@ -110,7 +134,7 @@ def notify_research():
         f"Queue processing failure attempts: {count('Queue processing failures')}\n"
         f"Not confirmed saved: {count('Deferred candidates')}\n"
         f"Source failures: {errors if log else 'Unavailable'}\n\n"
-        f"Workflow details:\n{link}"
+        f"{storage_detail}\nWorkflow details:\n{link}"
     )
 
     send_message(message)
