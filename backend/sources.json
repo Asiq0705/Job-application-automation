@@ -97,12 +97,11 @@
       "BH"
     ]
   },
-  {
-    "company": "LAT Aerospace",
-    "type": "ashby",
-    "url": "https://jobs.ashbyhq.com/lat",
-    "board": "lat"
-  },
+ {
+  "company": "LAT Aerospace",
+  "type": "research_only",
+  "url": "https://www.lat.com/careers"
+},
   {
     "company": "Airbound",
     "type": "ashby",
