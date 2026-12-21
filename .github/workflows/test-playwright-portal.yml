@@ -1,0 +1,241 @@
+name: Test Playwright Portal
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: career-portal-inspection
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+
+    steps:
+
+      - name: Install Playwright and Chromium
+
+        run: |
+          python3 -m pip install playwright==1.66.1
+          python3 -m playwright install --with-deps chromium
+
+      - name: Inspect Airbound application form
+
+        run: |
+          python3 - <<'PY'
+
+          import json
+
+          from urllib.parse import urlsplit
+
+          from playwright.sync_api import sync_playwright, TimeoutError
+
+
+          URL = (
+              "https://jobs.ashbyhq.com/airbound/"
+              "25b390f1-6cf8-4ea1-891b-75b9d3eb01dc/application"
+          )
+
+
+          def allowed(url):
+
+              a, b = urlsplit(url), urlsplit(URL)
+
+              return (
+                  a.scheme == "https"
+                  and a.netloc == b.netloc
+                  and a.path.rstrip("/") == b.path
+              )
+
+
+          SELECTOR = (
+              "input:not([type=hidden]):not([type=submit]):not([type=button]), "
+              "textarea, select, [role=combobox]"
+          )
+
+
+          with sync_playwright() as p:
+
+              browser = p.chromium.launch(
+                  headless=True
+              )
+
+              context = browser.new_context(
+                  accept_downloads=False
+              )
+
+              page = context.new_page()
+
+              try:
+
+                  response = page.goto(
+
+                      URL,
+
+                      wait_until="domcontentloaded",
+
+                      timeout=45000
+
+                  )
+
+                  if response is None or response.status >= 400:
+
+                      raise SystemExit(
+                          "Portal unavailable. Manual review required."
+                      )
+
+
+                  try:
+
+                      page.locator(
+                          SELECTOR
+                      ).filter(
+                          visible=True
+                      ).first.wait_for(
+                          timeout=25000
+                      )
+
+                  except TimeoutError:
+
+                      raise SystemExit(
+                          "No visible fields detected. Manual review required."
+                      ) from None
+
+
+                  if not allowed(page.url):
+
+                      raise SystemExit(
+                          "Unexpected portal URL or redirect. Manual review required."
+                      )
+
+
+                  barrier = page.locator(
+
+                      "iframe[src*='recaptcha'], "
+                      "iframe[src*='hcaptcha'], "
+                      "iframe[src*='challenges.cloudflare.com'], "
+                      "input[type=password]"
+
+                  )
+
+
+                  if any(item.is_visible() for item in barrier.all()):
+
+                      raise SystemExit(
+                          "Access challenge detected. Manual review required."
+                      )
+
+
+                  fields = page.locator(SELECTOR).evaluate_all(r"""
+                    els => els.filter(el => {
+
+                      const s = getComputedStyle(el);
+
+                      return el.getClientRects().length
+                        && s.visibility !== 'hidden'
+                        && !el.disabled;
+
+                    }).slice(0,100).map(el => {
+
+                      const ids = (
+                        el.getAttribute('aria-labelledby') || ''
+                      ).split(/\s+/);
+
+                      const referenced = ids.map(id =>
+                        document.getElementById(id)?.textContent || ''
+                      ).join(' ').trim();
+
+                      const labels = Array.from(el.labels || [])
+                        .map(label => label.textContent.trim())
+                        .join(' ');
+
+                      const label =
+                        referenced
+                        || el.getAttribute('aria-label')
+                        || labels
+                        || el.getAttribute('placeholder')
+                        || el.getAttribute('name')
+                        || 'Unlabelled field';
+
+                      return {
+
+                        label: label.trim().replace(/\s+/g,' ').slice(0,250),
+
+                        type:
+                          el.getAttribute('type')
+                          || el.getAttribute('role')
+                          || el.tagName.toLowerCase(),
+
+                        required_marker:
+                          el.required
+                          || el.getAttribute('aria-required') === 'true'
+
+                      };
+
+                    })
+                  """)
+
+
+                  if not fields:
+
+                      raise SystemExit(
+                          "Form not verified. Manual review required."
+                      )
+
+
+                  print("=== PORTAL INSPECTION SUMMARY ===")
+
+                  print("Portal: Airbound / Ashby")
+
+                  print("Visible controls detected:", len(fields))
+
+
+                  for number, field in enumerate(fields, 1):
+
+                      print(
+                          f"Control {number}: "
+                          + json.dumps(field, ensure_ascii=True)
+                      )
+
+
+                  print(
+
+                      "Upload controls:",
+
+                      sum(f["type"] == "file" for f in fields)
+
+                  )
+
+
+                  print(
+
+                      "Required markers:",
+
+                      sum(bool(f["required_marker"]) for f in fields)
+
+                  )
+
+
+                  print("No credentials supplied.")
+
+                  print("No personal data entered.")
+
+                  print("No files uploaded.")
+
+                  print("No application submitted.")
+
+                  print("PORTAL INSPECTION COMPLETED.")
+
+
+              finally:
+
+                  context.close()
+
+                  browser.close()
+
+
+          PY
