@@ -6,10 +6,10 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js; style-src 'self'; img-src 'self' data:; connect-src https://akyvmnkosigyadculsus.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Career Workspace</title>
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=health1">
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
   <script defer src="./config.js"></script>
-  <script defer src="./dashboard.js"></script>
+  <script defer src="./dashboard.js?v=health1"></script>
   <script defer src="./auth.js"></script>
 </head>
 <body>
@@ -27,10 +27,10 @@
       </div>
     </section>
     <section id="dashboard" class="workspace" hidden>
-      <aside><div class="sidebar-title">WORKSPACE</div><nav aria-label="Dashboard sections"><button data-view="overview" aria-current="page">Overview</button><button data-view="automatic">Automatic applications</button><button data-view="manual">Manual applications</button><button data-view="pending">Pending verification</button><button data-view="applications">Application history</button><button data-view="drafts">Draft review</button></nav><div class="side-bottom"><span class="secure-dot"></span> MFA verified<br><span class="muted small">Read-only access</span></div></aside>
+      <aside><div class="sidebar-title">WORKSPACE</div><nav aria-label="Dashboard sections"><button data-view="overview" aria-current="page">Overview</button><button data-view="automatic">Automatic applications</button><button data-view="manual">Manual applications</button><button data-view="pending">Pending verification</button><button data-view="applications">Application history</button><button data-view="drafts">Draft review</button><button data-view="health">System Health</button></nav><div class="side-bottom"><span class="secure-dot"></span> MFA verified<br><span class="muted small">Read-only access</span></div></aside>
       <article class="main-panel">
         <div class="page-top"><div><div class="eyebrow">CAREER MANAGEMENT</div><h1 id="view-title">Overview</h1><p id="view-description" class="muted"></p></div><button id="refresh" class="secondary" type="button">Refresh data</button></div>
-        <div class="notice">Read-only version. Job selection, approval, email sending and automated submissions are not connected.</div>
+        <div id="workspace-notice" class="notice">Read-only version. Job selection, approval, email sending and automated submissions are not connected.</div>
         <div id="metrics" class="metrics"></div><div id="filters" class="filters" hidden><label for="search" class="sr-only">Search opportunities</label><input id="search" type="search" placeholder="Search company, role or location"></div>
         <p id="data-status" class="status" role="status" aria-live="polite"></p><div id="records"></div>
       </article>
