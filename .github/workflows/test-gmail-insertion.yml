@@ -12,152 +12,209 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
   gmail-insertion:
+
     if: github.ref == 'refs/heads/main'
+
     runs-on: ubuntu-latest
+
     timeout-minutes: 5
 
     steps:
+
       - name: Load repository
+
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+
         with:
           persist-credentials: false
 
-      - name: Test Gmail job insertion
+
+      - name: Insert verified relevant Gmail job
+
         shell: bash
+
         env:
+
           CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+
           PYTHONPATH: backend
+
           PYTHONUNBUFFERED: "1"
 
         run: |
-          python3 - <<'PYTHON'
+          python3 - <<'PY'
 
           import os
           import re
 
           from job_ingestion import (
+
               storage_health,
+
               process_batch
+
           )
 
-          PILOT_LIMIT = 5
+
+          PILOT_LIMIT = 1
+
+          EXPECTED_EXISTING_JOBS = 5
+
           DAILY_LIMIT = 1000
+
           TIMEOUT = 30
 
+
           secret = os.environ.get(
+
               "CAREER_INGEST_KEY", ""
+
           )
 
+
           if not re.fullmatch(
+
               r"[0-9a-f]{64}", secret
+
           ):
+
               raise SystemExit(
-                  "Ingestion secret missing or invalid."
+
+                  "Missing or invalid ingestion secret."
+
               )
 
-          print("=== GMAIL END-TO-END PILOT ===")
 
-          # Check database before insertion
+          print("=== RELEVANT GMAIL INSERTION PILOT ===")
+
+
+
+          # ==================================
+          # CHECK INITIAL DATABASE STATE
+          # ==================================
 
           try:
 
               before = storage_health(
+
                   secret,
+
                   TIMEOUT
+
               )
 
           except Exception:
 
               raise SystemExit(
-                  "Initial storage health check failed."
+
+                  "Initial database verification failed."
+
               ) from None
 
-          print(
-              "Database usage:",
-              before["pct"],
-              "%"
-          )
 
-          print(
-              "Storage status:",
-              before["status"]
-          )
+          print("Database usage:", before["pct"], "%")
 
-          print(
-              "Main database jobs before:",
-              before["jobs"]
-          )
+          print("Storage status:", before["status"])
 
-          print(
-              "Waiting jobs before:",
-              before["waiting"]
-          )
+          print("Existing jobs:", before["jobs"])
 
-          print(
-              "Daily insertions before:",
-              before["daily"]
-          )
+          print("Waiting jobs:", before["waiting"])
 
-          # Enforce storage protection
+          print("Daily insertions:", before["daily"])
+
+
+
+          # ==================================
+          # ENFORCE STORAGE AND PILOT LIMITS
+          # ==================================
 
           if before["status"] == "critical":
 
               raise SystemExit(
-                  "Storage threshold reached. "
-                  "Insertion cancelled."
+
+                  "Storage protection active."
+
               )
 
-          # Ensure the expected pilot state
 
-          if before["jobs"] != 0:
+          if before["jobs"] != EXPECTED_EXISTING_JOBS:
 
               raise SystemExit(
-                  "Expected an empty main database. "
-                  "Pilot cancelled."
+
+                  "Unexpected main database job count."
+
               )
+
 
           if before["waiting"] != PILOT_LIMIT:
 
               raise SystemExit(
-                  "Expected exactly five queued jobs. "
-                  "Pilot cancelled."
+
+                  "Expected exactly one queued candidate."
+
               )
 
+
           if (
+
               before["daily"] + PILOT_LIMIT
+
               > DAILY_LIMIT
+
           ):
 
               raise SystemExit(
+
                   "Insufficient daily insertion capacity."
+
               )
 
-          print("All pre-insertion checks passed.")
 
-          # Process only the five queued jobs
+          print("Pre-insertion checks passed.")
+
+
+
+          # ==================================
+          # PROCESS THE SINGLE QUEUED JOB
+          # ==================================
 
           try:
 
               (
+
                   inserted,
+
                   duplicates,
+
                   failed,
+
                   waiting,
+
                   capped
+
               ) = process_batch(
+
                   PILOT_LIMIT,
+
                   secret,
+
                   TIMEOUT
+
               )
+
 
           except Exception:
 
               raise SystemExit(
-                  "Queue processing failed or could "
-                  "not be confirmed. Verify the "
-                  "database before retrying."
+
+                  "Insertion could not be confirmed. "
+
+                  "Verify Supabase before retrying."
+
               ) from None
+
 
           print("=== INSERTION RESULTS ===")
 
@@ -167,78 +224,78 @@ jobs:
 
           print("Failed jobs:", failed)
 
-          print("Remaining queue jobs:", waiting)
+          print("Waiting jobs:", waiting)
 
           print("Daily limit reached:", capped)
 
-          # Verify final database state
+
+
+          # ==================================
+          # VERIFY FINAL DATABASE STATE
+          # ==================================
 
           try:
 
               after = storage_health(
+
                   secret,
+
                   TIMEOUT
+
               )
+
 
           except Exception:
 
               raise SystemExit(
-                  "Final storage verification failed. "
-                  "Check the database before retrying."
+
+                  "Final verification failed. "
+
+                  "Check database before retrying."
+
               ) from None
+
 
           print("=== FINAL VERIFICATION ===")
 
-          print(
-              "Main database jobs:",
-              after["jobs"]
-          )
+          print("Main database jobs:", after["jobs"])
 
-          print(
-              "Remaining queue jobs:",
-              after["waiting"]
-          )
+          print("Remaining queue jobs:", after["waiting"])
 
-          print(
-              "Database usage:",
-              after["pct"],
-              "%"
-          )
+          print("Database usage:", after["pct"], "%")
 
-          print(
-              "Storage status:",
-              after["status"]
-          )
+          print("Storage status:", after["status"])
 
-          print(
-              "Daily insertions:",
-              after["daily"]
-          )
 
           if (
-              inserted != PILOT_LIMIT
+
+              inserted != 1
+
               or duplicates != 0
+
               or failed != 0
+
               or waiting != 0
-              or after["jobs"] != PILOT_LIMIT
+
+              or after["jobs"] != 6
+
               or after["waiting"] != 0
+
           ):
 
               raise SystemExit(
+
                   "Pilot results require verification."
+
               )
 
+
+          print("No existing jobs deleted.")
+
           print("No emails sent.")
+
           print("No applications submitted.")
-          print("No additional Gmail import requested.")
 
-          print(
-              "SUCCESS: All five queued jobs "
-              "inserted successfully."
-          )
+          print("RELEVANT GMAIL INSERTION COMPLETED.")
 
-          print(
-              "GMAIL END-TO-END PILOT COMPLETED."
-          )
-
-          PYTHON
+          PY
