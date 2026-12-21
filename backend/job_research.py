@@ -219,7 +219,7 @@ def collect_jobs():
     deadline = time.monotonic() + 95
     # Independent public boards can be fetched concurrently. The shared deadline
     # reserves time for the existing queue and storage safeguards.
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         futures = [(source, pool.submit(fetch_jobs, source, deadline)) for source in automated]
         for source, future in futures:
             company = source["company"]

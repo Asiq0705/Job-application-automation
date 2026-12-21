@@ -126,5 +126,146 @@
     "company": "Quest Global",
     "type": "research_only",
     "url": "https://careers.quest-global.com/global/en"
+  },
+  {
+    "company": "Egis Group",
+    "type": "smartrecruiters",
+    "board": "EgisGroup",
+    "countries": [
+      "IN",
+      "AE"
+    ]
+  },
+  {
+    "company": "AUMOVIO",
+    "type": "smartrecruiters",
+    "board": "Aumovio",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "Rotork",
+    "type": "smartrecruiters",
+    "board": "rotork1",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "Dozee",
+    "type": "lever",
+    "board": "dozee"
+  },
+  {
+    "company": "Skild AI",
+    "type": "greenhouse",
+    "board": "skildai-careers"
+  },
+  {
+    "company": "Instawork",
+    "type": "greenhouse",
+    "board": "instawork"
+  },
+  {
+    "company": "Rocket Factory Augsburg",
+    "type": "greenhouse",
+    "board": "rocketfactoryaugsburgag"
+  },
+  {
+    "company": "Airbus",
+    "type": "research_only",
+    "url": "https://www.airbus.com/en/careers",
+    "research_region": "Bengaluru; international"
+  },
+  {
+    "company": "Boeing",
+    "type": "research_only",
+    "url": "https://jobs.boeing.com/en/boeing-in-india",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "GE Aerospace",
+    "type": "research_only",
+    "url": "https://careers.geaerospace.com/global/en/bengaluru/SSdLw5vH-6wpm97uy",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "RTX / Collins Aerospace",
+    "type": "research_only",
+    "url": "https://careers.rtx.com/global/en/rtx-india",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "Safran",
+    "type": "research_only",
+    "url": "https://www.safran-group.com/jobs?countries%5B%5D=1083-india",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "Caterpillar",
+    "type": "research_only",
+    "url": "https://careers.caterpillar.com/en/latest-jobs-in-india/",
+    "research_region": "Chennai; Bengaluru"
+  },
+  {
+    "company": "Valeo",
+    "type": "research_only",
+    "url": "https://www.valeo.com/en/india/",
+    "research_region": "Chennai; Bengaluru"
+  },
+  {
+    "company": "Tata Elxsi",
+    "type": "research_only",
+    "url": "https://www.tataelxsi.com/careers/job-openings",
+    "research_region": "Kerala; Chennai; Bengaluru; international"
+  },
+  {
+    "company": "ISRO",
+    "type": "research_only",
+    "url": "https://www.isro.gov.in/CareerOpportunities.html",
+    "research_region": "Kerala; Bengaluru; Chennai"
+  },
+  {
+    "company": "VSSC",
+    "type": "research_only",
+    "url": "https://www.vssc.gov.in/aboutRecruitment.html",
+    "research_region": "Kerala"
+  },
+  {
+    "company": "Cochin Shipyard",
+    "type": "research_only",
+    "url": "https://cochinshipyard.in/careers",
+    "research_region": "Kerala"
+  },
+  {
+    "company": "Keltron",
+    "type": "research_only",
+    "url": "https://www.keltron.org/index.php/career",
+    "research_region": "Kerala"
+  },
+  {
+    "company": "SFO Technologies",
+    "type": "research_only",
+    "url": "https://sfotechnologies.net/about-us/contact-us/",
+    "research_region": "Kerala; official company contact, not vacancy feed"
+  },
+  {
+    "company": "Emirates Engineering",
+    "type": "research_only",
+    "url": "https://www.emiratesgroupcareers.com/engineering/",
+    "research_region": "UAE"
+  },
+  {
+    "company": "Etihad",
+    "type": "research_only",
+    "url": "https://careers.etihad.com/",
+    "research_region": "UAE"
+  },
+  {
+    "company": "Etihad Engineering",
+    "type": "research_only",
+    "url": "https://careers.etihadengineering.com/en/sites/careers",
+    "research_region": "UAE"
   }
 ]
