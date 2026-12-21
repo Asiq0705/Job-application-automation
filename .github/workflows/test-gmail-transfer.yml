@@ -1,3 +1,4 @@
+
 name: Test Gmail Job Transfer
 
 on:
@@ -29,7 +30,69 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Screen and transfer Gmail candidates
+
+      - name: Test location classification
+
+        env:
+          PYTHONPATH: backend
+
+        run: |
+          python3 - <<'PY'
+
+          from job_region import classify_location
+
+          cases = [
+
+              ("Hoskote (On-site)", "bengaluru"),
+
+              ("Whitefield, Bangalore", "bengaluru"),
+
+              ("Electronic City", "bengaluru"),
+
+              ("Yelahanka", "bengaluru"),
+
+              ("Chennai, India", "chennai"),
+
+              ("Kochi, Kerala", "kerala"),
+
+              ("Hyderabad, India", "other_india"),
+
+              ("Mumbai, India", "other_india"),
+
+              ("Dubai, UAE", "abroad"),
+
+              ("India (Remote)", "unknown")
+
+          ]
+
+
+          for location, expected in cases:
+
+              group, country = classify_location(
+
+                  location
+
+              )
+
+              if group != expected:
+
+                  raise SystemExit(
+
+                      "Location classification test failed."
+
+                  )
+
+              print("PASS:", location, "->", group)
+
+
+          print("Location tests passed: 10/10")
+
+          PY
+
+
+      - name: Transfer verified career-relevant candidate
+
+        shell: bash
 
         env:
 
@@ -48,70 +111,77 @@ jobs:
           import urllib.request
           import urllib.error
 
+          from career_match import classify_career
+
           from job_eligibility import screen_jobs
-          from job_research import ROLE_PATTERN
 
+          from job_ingestion import storage_health
 
-          ROOT = (
-              "https://akyvmnkosigyadculsus.supabase.co"
-              "/rest/v1/rpc/"
+          from gmail_bridge import (
+
+              API_ROOT,
+
+              PUBLIC_KEY,
+
+              NoRedirect,
+
+              nonnegative_int
+
           )
 
-          PUBLIC_KEY = (
-              "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o"
-          )
-
-          PILOT_LIMIT = 5
 
           secret = os.environ.get(
+
               "CAREER_INGEST_KEY", ""
+
           )
 
+
           if not re.fullmatch(
+
               r"[0-9a-f]{64}", secret
+
           ):
 
               raise SystemExit(
-                  "Missing or invalid ingestion secret."
+
+                  "Missing or invalid secret."
+
               )
 
 
-          class NoRedirect(
-              urllib.request.HTTPRedirectHandler
-          ):
 
-              def redirect_request(
-                  self, *args, **kwargs
-              ):
-
-                  return None
-
-
-          opener = urllib.request.build_opener(
-              NoRedirect()
-          )
-
+          # ==================================
+          # SAFE RPC CONNECTION
+          # ==================================
 
           def rpc(endpoint, payload):
 
               if endpoint not in {
 
                   "career_read_gmail_pending",
+
                   "career_promote_gmail_jobs"
 
               }:
 
                   raise SystemExit(
+
                       "Invalid RPC endpoint."
+
                   )
+
 
               request = urllib.request.Request(
 
-                  ROOT + endpoint,
+                  API_ROOT + endpoint,
 
                   data=json.dumps(
+
                       payload,
+
                       ensure_ascii=False
+
                   ).encode("utf-8"),
 
                   headers={
@@ -128,6 +198,14 @@ jobs:
 
               )
 
+
+              opener = urllib.request.build_opener(
+
+                  NoRedirect()
+
+              )
+
+
               try:
 
                   with opener.open(
@@ -140,26 +218,35 @@ jobs:
 
                       raw = response.read(65537)
 
+
               except urllib.error.HTTPError as error:
 
                   raise SystemExit(
 
-                      "RPC failed. HTTP " +
+                      "RPC rejected. HTTP " +
+
                       str(error.code)
 
                   ) from None
 
+
               except Exception:
 
                   raise SystemExit(
-                      "RPC connection failed."
+
+                      "RPC response could not be confirmed."
+
                   ) from None
+
 
               if len(raw) > 65536:
 
                   raise SystemExit(
+
                       "Unexpected response size."
+
                   )
+
 
               try:
 
@@ -168,180 +255,282 @@ jobs:
               except Exception:
 
                   raise SystemExit(
+
                       "Invalid RPC response."
+
                   ) from None
+
 
               if not isinstance(result, dict):
 
                   raise SystemExit(
+
                       "Unexpected RPC response."
+
                   )
+
 
               return result
 
 
+
           # ==================================
-          # READ PENDING GMAIL CANDIDATES
+          # VERIFY DATABASE STATE
+          # ==================================
+
+          try:
+
+              before = storage_health(secret, 30)
+
+          except Exception:
+
+              raise SystemExit(
+
+                  "Storage verification failed."
+
+              ) from None
+
+
+          if before["status"] == "critical":
+
+              raise SystemExit(
+
+                  "Storage protection active."
+
+              )
+
+
+          if (
+
+              before["jobs"] != 5
+
+              or before["waiting"] != 0
+
+          ):
+
+              raise SystemExit(
+
+                  "Unexpected pilot database state."
+
+              )
+
+
+          print("Storage checks passed.")
+
+          print("Existing main jobs:", before["jobs"])
+
+          print("Existing queue jobs:", before["waiting"])
+
+
+
+          # ==================================
+          # READ RELEVANT GMAIL CANDIDATES
           # ==================================
 
           response = rpc(
 
               "career_read_gmail_pending",
 
-              {"p_limit": PILOT_LIMIT}
+              {"p_limit": 25}
 
           )
 
+
           records = response.get("jobs")
+
 
           if (
 
               not isinstance(records, list)
 
-              or len(records) > PILOT_LIMIT
+              or len(records) != 1
+
+              or nonnegative_int(
+
+                  response, "pending_jobs"
+
+              ) != 1
 
           ):
 
               raise SystemExit(
-                  "Invalid Gmail candidate response."
+
+                  "Expected exactly one relevant candidate."
+
               )
 
-          print("Gmail candidates retrieved:", len(records))
 
-          if not records:
-
-              print("No pending Gmail jobs.")
-              raise SystemExit(0)
+          record = records[0]
 
 
-          # ==================================
-          # PREPARE EXISTING SCREENING FORMAT
-          # ==================================
+          if not isinstance(record, dict):
 
-          candidates = []
+              raise SystemExit(
 
-          for record in records:
+                  "Invalid candidate record."
 
-              if not isinstance(record, dict):
+              )
 
-                  raise SystemExit(
-                      "Invalid Gmail job record."
-                  )
 
-              for field in (
+          for field in (
 
-                  "company",
-                  "job_title",
-                  "location",
-                  "job_url"
+              "company",
 
-              ):
+              "job_title",
 
-                  if (
+              "location",
 
-                      not isinstance(
-                          record.get(field), str
-                      )
+              "job_url"
 
-                      or not record[field].strip()
+          ):
 
-                  ):
 
-                      raise SystemExit(
-                          "Incomplete Gmail metadata."
-                      )
+              if (
 
-              if not re.fullmatch(
+                  not isinstance(record.get(field), str)
 
-                  r"https://www\.linkedin\.com/jobs/view/[0-9]{1,20}",
-
-                  record["job_url"]
+                  or not record[field].strip()
 
               ):
 
                   raise SystemExit(
-                      "Invalid job URL."
+
+                      "Incomplete candidate metadata."
+
                   )
 
-              candidates.append({
 
-                  **record,
+          if not re.fullmatch(
 
-                  "source": "Gmail - LinkedIn Job Alerts",
+              r"https://www\.linkedin\.com/jobs/view/[0-9]{1,20}",
 
-                  "job_description": "",
+              record["job_url"]
 
-                  "application_url": record["job_url"]
+          ):
 
-              })
+              raise SystemExit(
+
+                  "Invalid candidate URL."
+
+              )
+
 
 
           # ==================================
-          # REUSE EXISTING PYTHON SCREENING
+          # VERIFY CAREER RELEVANCE
           # ==================================
 
-          screened = screen_jobs(candidates)
+          relevance = classify_career(record)
 
-          payload = []
 
-          for job in screened:
+          if relevance["career_relevance"] != "relevant":
 
-              title = job["job_title"]
+              raise SystemExit(
 
-              if not ROLE_PATTERN.search(title):
+                  "Candidate career relevance mismatch."
 
-                  job["match_reason"] = (
+              )
 
-                      "Career relevance requires review. " +
 
-                      job.get("match_reason", "")
 
-                  )
+          # ==================================
+          # APPLY LOCATION AND ELIGIBILITY RULES
+          # ==================================
 
-              if job["location_group"] == "other_india":
+          candidate = {
 
-                  job["eligibility_category"] = (
-                      "not_suitable"
-                  )
+              **record,
 
-              job["eligibility_notes"] = (
+              "source": "Gmail - LinkedIn Job Alerts",
+
+              "job_description": "",
+
+              "application_url": record["job_url"]
+
+          }
+
+
+          job = screen_jobs([candidate])[0]
+
+
+          if (
+
+              job.get("location_group") != "bengaluru"
+
+              or job.get("country") != "India"
+
+              or job.get("visa_status") != "not_applicable"
+
+          ):
+
+              raise SystemExit(
+
+                  "Expected Bengaluru location classification."
+
+              )
+
+
+          if job.get("eligibility_category") != "needs_review":
+
+              raise SystemExit(
+
+                  "Unexpected eligibility classification."
+
+              )
+
+
+          print("Career relevance: verified")
+
+          print("Location group:", job["location_group"])
+
+          print("Country:", job["country"])
+
+          print("Visa status:", job["visa_status"])
+
+          print("Eligibility:", job["eligibility_category"])
+
+
+
+          # ==================================
+          # PREPARE TRANSFER PAYLOAD
+          # ==================================
+
+          payload = [{
+
+              "job_url": record["job_url"],
+
+              "company": record["company"],
+
+              "job_title": record["job_title"],
+
+              "location": record["location"],
+
+              "match_reason": relevance["relevance_reason"],
+
+              "country": job["country"],
+
+              "location_group": job["location_group"],
+
+              "eligibility_category": job["eligibility_category"],
+
+              "eligibility_notes": (
 
                   job.get("eligibility_notes", "") +
 
-                  "; Email alert only. Full job " +
+                  "; Career-relevant Gmail alert. "
 
-                  "requirements and availability unverified."
+                  "Full requirements and availability "
+
+                  "still require verification."
 
               )
 
-              payload.append({
+          }]
 
-                  "job_url": job["job_url"],
-
-                  "company": job["company"],
-
-                  "job_title": job["job_title"],
-
-                  "location": job["location"],
-
-                  "match_reason": job.get("match_reason"),
-
-                  "country": job.get("country"),
-
-                  "location_group":
-                      job.get("location_group"),
-
-                  "eligibility_category":
-                      job.get("eligibility_category"),
-
-                  "eligibility_notes":
-                      job.get("eligibility_notes")
-
-              })
 
 
           # ==================================
-          # TRANSFER TO MAIN QUEUE
+          # TRANSFER ONLY THE VERIFIED CANDIDATE
           # ==================================
 
           result = rpc(
@@ -352,61 +541,93 @@ jobs:
 
           )
 
-          fields = [
 
-              "accepted",
+          expected = {
 
-              "handed_off",
+              "accepted": 1,
 
-              "queued_or_refreshed",
+              "handed_off": 1,
 
-              "duplicates",
+              "queued_or_refreshed": 1,
 
-              "already_queued",
+              "duplicates": 0,
 
-              "already_processed"
+              "already_queued": 0,
 
-          ]
+              "already_processed": 0
 
-          for field in fields:
+          }
 
-              value = result.get(field)
 
-              if type(value) is not int or value < 0:
+          for field, value in expected.items():
+
+
+              actual = nonnegative_int(
+
+                  result, field
+
+              )
+
+
+              if actual != value:
 
                   raise SystemExit(
-                      "Invalid queue acknowledgement."
+
+                      "Transfer acknowledgement mismatch."
+
                   )
+
+
+              print(field + ":", actual)
+
+
+
+          # ==================================
+          # VERIFY FINAL QUEUE STATE
+          # ==================================
+
+          try:
+
+              after = storage_health(secret, 30)
+
+          except Exception:
+
+              raise SystemExit(
+
+                  "Final verification failed. "
+
+                  "Check Supabase before retrying."
+
+              ) from None
+
 
           if (
 
-              result["accepted"] != len(payload)
+              after["jobs"] != 5
 
-              or result["handed_off"] +
-                 result["already_processed"]
-                 != result["accepted"]
-
-              or result["queued_or_refreshed"] +
-                 result["duplicates"] +
-                 result["already_queued"]
-                 != result["handed_off"]
+              or after["waiting"] != 1
 
           ):
 
               raise SystemExit(
-                  "Queue acknowledgement mismatch."
+
+                  "Unexpected final database state."
+
               )
 
 
-          print("--- GMAIL TRANSFER SUMMARY ---")
+          print("=== FINAL TRANSFER SUMMARY ===")
 
-          for field in fields:
+          print("Main database jobs:", after["jobs"])
 
-              print(field + ":", result[field])
+          print("Main queue jobs:", after["waiting"])
 
+          print("New relevant jobs transferred: 1")
 
-          print("No main job insertion requested.")
+          print("No main database insertion requested.")
+
           print("No applications submitted.")
-          print("GMAIL TRANSFER COMPLETED.")
+
+          print("GMAIL RELEVANT JOB TRANSFER COMPLETED.")
 
           PY
