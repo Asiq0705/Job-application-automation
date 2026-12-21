@@ -48,5 +48,83 @@
     "company": "ispace",
     "type": "lever",
     "board": "ispace-inc"
+  },
+  {
+    "company": "Fictiv",
+    "type": "greenhouse",
+    "board": "fictiv"
+  },
+  {
+    "company": "Aeva",
+    "type": "lever",
+    "board": "aeva"
+  },
+  {
+    "company": "Bosch Group",
+    "type": "smartrecruiters",
+    "board": "BoschGroup",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "Assystem",
+    "type": "smartrecruiters",
+    "board": "ASSYSTEM",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "Ramboll",
+    "type": "smartrecruiters",
+    "board": "Ramboll3",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "AECOM",
+    "type": "smartrecruiters",
+    "board": "AECOM2",
+    "countries": [
+      "IN",
+      "AE",
+      "SA",
+      "QA",
+      "OM",
+      "KW",
+      "BH"
+    ]
+  },
+  {
+    "company": "LAT Aerospace",
+    "type": "research_only",
+    "url": "https://jobs.ashbyhq.com/lat"
+  },
+  {
+    "company": "Airbound",
+    "type": "research_only",
+    "url": "https://jobs.ashbyhq.com/airbound"
+  },
+  {
+    "company": "Pixxel",
+    "type": "research_only",
+    "url": "https://www.pixxel.space/careers"
+  },
+  {
+    "company": "Digantara",
+    "type": "research_only",
+    "url": "https://careers.kula.ai/digantara"
+  },
+  {
+    "company": "The Exploration Company",
+    "type": "research_only",
+    "url": "https://jobs.ashbyhq.com/the-exploration-company"
+  },
+  {
+    "company": "Quest Global",
+    "type": "research_only",
+    "url": "https://careers.quest-global.com/global/en"
   }
 ]
