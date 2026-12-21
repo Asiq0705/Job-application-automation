@@ -86,6 +86,10 @@ def notify_research():
     if status == "success" and not errors and deferred.isdigit() and int(deferred) > 0:
         heading = "⚠️ Job research completed with deferred candidates"
 
+    waiting = count("Waiting jobs")
+    if status == "success" and not errors and waiting.isdigit() and int(waiting) > 0:
+        heading = "⚠️ Job research completed; waiting queue retained"
+
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
 
@@ -101,7 +105,10 @@ def notify_research():
         f"International candidates: {count('International candidates')}\n"
         f"Location unverified: {count('Unclassified locations')}\n"
         f"Outside preferred India locations: {count('Outside preferred India locations')}\n"
-        f"Deferred (not stored): {count('Deferred candidates')}\n" 
+        f"Queued/refreshed this run: {count('Queued or refreshed')}\n"
+        f"Waiting jobs (saved): {waiting}\n"
+        f"Queue processing failure attempts: {count('Queue processing failures')}\n"
+        f"Not confirmed saved: {count('Deferred candidates')}\n"
         f"Source failures: {errors if log else 'Unavailable'}\n\n"
         f"Workflow details:\n{link}"
     )
