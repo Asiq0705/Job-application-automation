@@ -1,0 +1,412 @@
+name: Test Gmail Job Transfer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: career-job-research
+  cancel-in-progress: false
+
+jobs:
+
+  gmail-transfer:
+
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+
+      - name: Load repository
+
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+
+        with:
+          persist-credentials: false
+
+      - name: Screen and transfer Gmail candidates
+
+        env:
+
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+
+          PYTHONPATH: backend
+
+          PYTHONUNBUFFERED: "1"
+
+        run: |
+          python3 - <<'PY'
+
+          import os
+          import re
+          import json
+          import urllib.request
+          import urllib.error
+
+          from job_eligibility import screen_jobs
+          from job_research import ROLE_PATTERN
+
+
+          ROOT = (
+              "https://akyvmnkosigyadculsus.supabase.co"
+              "/rest/v1/rpc/"
+          )
+
+          PUBLIC_KEY = (
+              "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o"
+          )
+
+          PILOT_LIMIT = 5
+
+          secret = os.environ.get(
+              "CAREER_INGEST_KEY", ""
+          )
+
+          if not re.fullmatch(
+              r"[0-9a-f]{64}", secret
+          ):
+
+              raise SystemExit(
+                  "Missing or invalid ingestion secret."
+              )
+
+
+          class NoRedirect(
+              urllib.request.HTTPRedirectHandler
+          ):
+
+              def redirect_request(
+                  self, *args, **kwargs
+              ):
+
+                  return None
+
+
+          opener = urllib.request.build_opener(
+              NoRedirect()
+          )
+
+
+          def rpc(endpoint, payload):
+
+              if endpoint not in {
+
+                  "career_read_gmail_pending",
+                  "career_promote_gmail_jobs"
+
+              }:
+
+                  raise SystemExit(
+                      "Invalid RPC endpoint."
+                  )
+
+              request = urllib.request.Request(
+
+                  ROOT + endpoint,
+
+                  data=json.dumps(
+                      payload,
+                      ensure_ascii=False
+                  ).encode("utf-8"),
+
+                  headers={
+
+                      "apikey": PUBLIC_KEY,
+
+                      "Content-Type": "application/json",
+
+                      "x-career-ingest-key": secret
+
+                  },
+
+                  method="POST"
+
+              )
+
+              try:
+
+                  with opener.open(
+
+                      request,
+
+                      timeout=30
+
+                  ) as response:
+
+                      raw = response.read(65537)
+
+              except urllib.error.HTTPError as error:
+
+                  raise SystemExit(
+
+                      "RPC failed. HTTP " +
+                      str(error.code)
+
+                  ) from None
+
+              except Exception:
+
+                  raise SystemExit(
+                      "RPC connection failed."
+                  ) from None
+
+              if len(raw) > 65536:
+
+                  raise SystemExit(
+                      "Unexpected response size."
+                  )
+
+              try:
+
+                  result = json.loads(raw)
+
+              except Exception:
+
+                  raise SystemExit(
+                      "Invalid RPC response."
+                  ) from None
+
+              if not isinstance(result, dict):
+
+                  raise SystemExit(
+                      "Unexpected RPC response."
+                  )
+
+              return result
+
+
+          # ==================================
+          # READ PENDING GMAIL CANDIDATES
+          # ==================================
+
+          response = rpc(
+
+              "career_read_gmail_pending",
+
+              {"p_limit": PILOT_LIMIT}
+
+          )
+
+          records = response.get("jobs")
+
+          if (
+
+              not isinstance(records, list)
+
+              or len(records) > PILOT_LIMIT
+
+          ):
+
+              raise SystemExit(
+                  "Invalid Gmail candidate response."
+              )
+
+          print("Gmail candidates retrieved:", len(records))
+
+          if not records:
+
+              print("No pending Gmail jobs.")
+              raise SystemExit(0)
+
+
+          # ==================================
+          # PREPARE EXISTING SCREENING FORMAT
+          # ==================================
+
+          candidates = []
+
+          for record in records:
+
+              if not isinstance(record, dict):
+
+                  raise SystemExit(
+                      "Invalid Gmail job record."
+                  )
+
+              for field in (
+
+                  "company",
+                  "job_title",
+                  "location",
+                  "job_url"
+
+              ):
+
+                  if (
+
+                      not isinstance(
+                          record.get(field), str
+                      )
+
+                      or not record[field].strip()
+
+                  ):
+
+                      raise SystemExit(
+                          "Incomplete Gmail metadata."
+                      )
+
+              if not re.fullmatch(
+
+                  r"https://www\.linkedin\.com/jobs/view/[0-9]{1,20}",
+
+                  record["job_url"]
+
+              ):
+
+                  raise SystemExit(
+                      "Invalid job URL."
+                  )
+
+              candidates.append({
+
+                  **record,
+
+                  "source": "Gmail - LinkedIn Job Alerts",
+
+                  "job_description": "",
+
+                  "application_url": record["job_url"]
+
+              })
+
+
+          # ==================================
+          # REUSE EXISTING PYTHON SCREENING
+          # ==================================
+
+          screened = screen_jobs(candidates)
+
+          payload = []
+
+          for job in screened:
+
+              title = job["job_title"]
+
+              if not ROLE_PATTERN.search(title):
+
+                  job["match_reason"] = (
+
+                      "Career relevance requires review. " +
+
+                      job.get("match_reason", "")
+
+                  )
+
+              if job["location_group"] == "other_india":
+
+                  job["eligibility_category"] = (
+                      "not_suitable"
+                  )
+
+              job["eligibility_notes"] = (
+
+                  job.get("eligibility_notes", "") +
+
+                  "; Email alert only. Full job " +
+
+                  "requirements and availability unverified."
+
+              )
+
+              payload.append({
+
+                  "job_url": job["job_url"],
+
+                  "company": job["company"],
+
+                  "job_title": job["job_title"],
+
+                  "location": job["location"],
+
+                  "match_reason": job.get("match_reason"),
+
+                  "country": job.get("country"),
+
+                  "location_group":
+                      job.get("location_group"),
+
+                  "eligibility_category":
+                      job.get("eligibility_category"),
+
+                  "eligibility_notes":
+                      job.get("eligibility_notes")
+
+              })
+
+
+          # ==================================
+          # TRANSFER TO MAIN QUEUE
+          # ==================================
+
+          result = rpc(
+
+              "career_promote_gmail_jobs",
+
+              {"p_jobs": payload}
+
+          )
+
+          fields = [
+
+              "accepted",
+
+              "handed_off",
+
+              "queued_or_refreshed",
+
+              "duplicates",
+
+              "already_queued",
+
+              "already_processed"
+
+          ]
+
+          for field in fields:
+
+              value = result.get(field)
+
+              if type(value) is not int or value < 0:
+
+                  raise SystemExit(
+                      "Invalid queue acknowledgement."
+                  )
+
+          if (
+
+              result["accepted"] != len(payload)
+
+              or result["handed_off"] +
+                 result["already_processed"]
+                 != result["accepted"]
+
+              or result["queued_or_refreshed"] +
+                 result["duplicates"] +
+                 result["already_queued"]
+                 != result["handed_off"]
+
+          ):
+
+              raise SystemExit(
+                  "Queue acknowledgement mismatch."
+              )
+
+
+          print("--- GMAIL TRANSFER SUMMARY ---")
+
+          for field in fields:
+
+              print(field + ":", result[field])
+
+
+          print("No main job insertion requested.")
+          print("No applications submitted.")
+          print("GMAIL TRANSFER COMPLETED.")
+
+          PY
