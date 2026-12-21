@@ -1,0 +1,638 @@
+
+name: Test Career Screening
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: career-job-research
+  cancel-in-progress: false
+
+jobs:
+
+  career-screening:
+
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+
+      - name: Load repository
+
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+
+        with:
+          persist-credentials: false
+
+
+      - name: Run career matching self-tests
+
+        run: python3 backend/career_match.py
+
+
+      - name: Test actual Gmail candidates
+
+        shell: bash
+
+        env:
+
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+
+          PYTHONPATH: backend
+
+          PYTHONUNBUFFERED: "1"
+
+        run: |
+          python3 - <<'PY'
+
+          import os
+          import re
+          import json
+          import urllib.request
+          import urllib.error
+
+          from career_match import classify_career
+
+
+          ROOT = (
+
+              "https://akyvmnkosigyadculsus.supabase.co"
+
+              "/rest/v1/rpc/"
+
+          )
+
+
+          PUBLIC_KEY = (
+
+              "sb_publishable_TVV6Hm1yp9g5Dh4qel7UbQ_Uw8INJ2o"
+
+          )
+
+
+          secret = os.environ.get(
+
+              "CAREER_INGEST_KEY", ""
+
+          )
+
+
+          if not re.fullmatch(
+
+              r"[0-9a-f]{64}", secret
+
+          ):
+
+              raise SystemExit(
+
+                  "Missing or invalid ingestion secret."
+
+              )
+
+
+          class NoRedirect(
+
+              urllib.request.HTTPRedirectHandler
+
+          ):
+
+              def redirect_request(
+
+                  self, *args, **kwargs
+
+              ):
+
+                  return None
+
+
+          opener = urllib.request.build_opener(
+
+              NoRedirect()
+
+          )
+
+
+
+          # ==================================
+          # SAFE RPC REQUEST FUNCTION
+          # ==================================
+
+          def request_rpc(endpoint, payload, key):
+
+              if endpoint not in {
+
+                  "career_read_gmail_screening",
+
+                  "career_record_gmail_screening"
+
+              }:
+
+                  raise SystemExit(
+
+                      "Invalid RPC endpoint."
+
+                  )
+
+
+              headers = {
+
+                  "apikey": PUBLIC_KEY,
+
+                  "Content-Type": "application/json"
+
+              }
+
+
+              if key is not None:
+
+                  headers["x-career-ingest-key"] = key
+
+
+              request = urllib.request.Request(
+
+                  ROOT + endpoint,
+
+                  data=json.dumps(
+
+                      payload
+
+                  ).encode("utf-8"),
+
+                  headers=headers,
+
+                  method="POST"
+
+              )
+
+
+              with opener.open(
+
+                  request,
+
+                  timeout=30
+
+              ) as response:
+
+                  raw = response.read(65537)
+
+
+              if len(raw) > 65536:
+
+                  raise SystemExit(
+
+                      "Unexpected RPC response size."
+
+                  )
+
+
+              result = json.loads(raw)
+
+
+              if not isinstance(result, dict):
+
+                  raise SystemExit(
+
+                      "Unexpected RPC response."
+
+                  )
+
+
+              return result
+
+
+
+          # ==================================
+          # AUTHORIZATION TESTS
+          # ==================================
+
+          passed = 0
+
+
+          for endpoint, payload in [
+
+              (
+
+                  "career_read_gmail_screening",
+
+                  {"p_limit": 1}
+
+              ),
+
+              (
+
+                  "career_record_gmail_screening",
+
+                  {"p_jobs": []}
+
+              )
+
+          ]:
+
+
+              for invalid_key in [
+
+                  None,
+
+                  "0" * 64
+
+              ]:
+
+
+                  try:
+
+                      request_rpc(
+
+                          endpoint,
+
+                          payload,
+
+                          invalid_key
+
+                      )
+
+
+                  except urllib.error.HTTPError as error:
+
+
+                      try:
+
+                          detail = json.loads(
+
+                              error.read(4096)
+
+                          )
+
+                      except Exception:
+
+                          detail = {}
+
+
+                      if (
+
+                          error.code in (401, 403)
+
+                          and isinstance(detail, dict)
+
+                          and detail.get("code") == "42501"
+
+                      ):
+
+                          passed += 1
+
+                          continue
+
+
+                      raise SystemExit(
+
+                          "Unexpected authorization result."
+
+                      ) from None
+
+
+                  except Exception:
+
+                      raise SystemExit(
+
+                          "Authorization test failed."
+
+                      ) from None
+
+
+                  raise SystemExit(
+
+                      "Unauthorized request was accepted."
+
+                  )
+
+
+          print(
+
+              "Authorization tests passed:",
+
+              str(passed) + "/4"
+
+          )
+
+
+
+          # ==================================
+          # READ ACTUAL GMAIL RECORDS
+          # ==================================
+
+          try:
+
+              result = request_rpc(
+
+                  "career_read_gmail_screening",
+
+                  {"p_limit": 25},
+
+                  secret
+
+              )
+
+
+          except Exception:
+
+              raise SystemExit(
+
+                  "Unable to read Gmail candidates."
+
+              ) from None
+
+
+          records = result.get("jobs")
+
+
+          if (
+
+              not isinstance(records, list)
+
+              or len(records) > 25
+
+          ):
+
+              raise SystemExit(
+
+                  "Invalid candidate list."
+
+              )
+
+
+          if not records:
+
+              raise SystemExit(
+
+                  "No unscreened candidates available."
+
+              )
+
+
+          counts = {
+
+              "relevant": 0,
+
+              "uncertain": 0,
+
+              "not_relevant": 0
+
+          }
+
+
+          processed_pilot_jobs = 0
+
+          seen = set()
+
+
+
+          # ==================================
+          # SCREEN WITHOUT SAVING RESULTS
+          # ==================================
+
+          for job in records:
+
+
+              if not isinstance(job, dict):
+
+                  raise SystemExit(
+
+                      "Invalid candidate record."
+
+                  )
+
+
+              for field in [
+
+                  "job_url",
+
+                  "company",
+
+                  "job_title",
+
+                  "location"
+
+              ]:
+
+
+                  if (
+
+                      not isinstance(job.get(field), str)
+
+                      or not job[field].strip()
+
+                  ):
+
+                      raise SystemExit(
+
+                          "Missing job metadata."
+
+                      )
+
+
+              if not re.fullmatch(
+
+                  r"https://www\.linkedin\.com/jobs/view/[0-9]{1,20}",
+
+                  job["job_url"]
+
+              ):
+
+                  raise SystemExit(
+
+                      "Invalid candidate URL."
+
+                  )
+
+
+              if job["job_url"] in seen:
+
+                  raise SystemExit(
+
+                      "Duplicate candidate received."
+
+                  )
+
+
+              seen.add(job["job_url"])
+
+
+              if job.get("processing_status") not in {
+
+                  "pending",
+
+                  "processed"
+
+              }:
+
+                  raise SystemExit(
+
+                      "Unexpected processing status."
+
+                  )
+
+
+              classification = classify_career(job)
+
+
+              label = classification.get(
+
+                  "career_relevance"
+
+              )
+
+
+              reason = classification.get(
+
+                  "relevance_reason"
+
+              )
+
+
+              if (
+
+                  label not in counts
+
+                  or not isinstance(reason, str)
+
+                  or not reason.strip()
+
+                  or len(reason) > 1000
+
+              ):
+
+                  raise SystemExit(
+
+                      "Invalid career classification."
+
+                  )
+
+
+              counts[label] += 1
+
+
+              if job["processing_status"] == "processed":
+
+                  processed_pilot_jobs += 1
+
+
+
+          # ==================================
+          # PRINT SAFE SUMMARY ONLY
+          # ==================================
+
+          print("=== CAREER SCREENING SUMMARY ===")
+
+
+          print(
+
+              "Candidates inspected:",
+
+              len(records)
+
+          )
+
+
+          print(
+
+              "Relevant:",
+
+              counts["relevant"]
+
+          )
+
+
+          print(
+
+              "Uncertain:",
+
+              counts["uncertain"]
+
+          )
+
+
+          print(
+
+              "Not relevant:",
+
+              counts["not_relevant"]
+
+          )
+
+
+          print(
+
+              "Previously transferred pilot jobs inspected:",
+
+              processed_pilot_jobs
+
+          )
+
+
+          total_unscreened = result.get(
+
+              "unscreened_complete"
+
+          )
+
+
+          if (
+
+              type(total_unscreened) is not int
+
+              or total_unscreened < len(records)
+
+          ):
+
+              raise SystemExit(
+
+                  "Invalid unscreened candidate count."
+
+              )
+
+
+          print(
+
+              "Total unscreened complete records:",
+
+              total_unscreened
+
+          )
+
+
+          print(
+
+              "Additional candidates available:",
+
+              total_unscreened - len(records)
+
+          )
+
+
+          if sum(counts.values()) != len(records):
+
+              raise SystemExit(
+
+                  "Classification count mismatch."
+
+              )
+
+
+          print("No private job details logged.")
+
+          print("No classification results saved.")
+
+          print("No database changes made.")
+
+          print("No emails modified.")
+
+          print("No applications submitted.")
+
+          print("CAREER SCREENING TEST COMPLETED.")
+
+          PY
