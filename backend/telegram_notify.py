@@ -82,6 +82,10 @@ def notify_research():
     else:
         heading = "✅ Job research completed"
 
+    deferred = count("Deferred candidates")
+    if status == "success" and not errors and deferred.isdigit() and int(deferred) > 0:
+        heading = "⚠️ Job research completed with deferred candidates"
+
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
 
@@ -93,6 +97,11 @@ def notify_research():
         f"New jobs: {count('New jobs inserted')}\n"
         f"Duplicates: {count('Duplicates skipped')}\n"
         f"Further review: {count('Jobs awaiting further review')}\n"
+        f"India candidates: {count('India candidates')}\n"
+        f"International candidates: {count('International candidates')}\n"
+        f"Location unverified: {count('Unclassified locations')}\n"
+        f"Outside preferred India locations: {count('Outside preferred India locations')}\n"
+        f"Deferred (not stored): {count('Deferred candidates')}\n" 
         f"Source failures: {errors if log else 'Unavailable'}\n\n"
         f"Workflow details:\n{link}"
     )

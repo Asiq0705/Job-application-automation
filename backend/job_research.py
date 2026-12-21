@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 SOURCES = Path(__file__).with_name("sources.json")
 
 ROLE_PATTERN = re.compile(
-    r"\b(propulsion|aerospace|aeronautical|"
+    r"\b(propulsion|aerospace|aeronautical|avionics|airworthiness|"
     r"cfd|aerodynamics|simulation|thermal|"
-    r"fluid|fluids|mechanical|turbomachinery|"
-    r"structural|structures|stress|cae)\b",
+    r"fluid|fluids|mechanical|turbomachinery|turbine|aerothermal|"
+    r"structural|structure|structures|stress|cae|fea|thermodynamics|flight physics|flight mechanics|heat transfer|powerplant|power plant|combustion|catia|cad)\b",
     re.IGNORECASE
 )
 
@@ -154,16 +154,13 @@ def collect_jobs():
                 if not ROLE_PATTERN.search(title):
                     continue
 
-                if SENIOR_PATTERN.search(title):
-                    continue
-
-                if not safe_url(url) or url in seen:
+                if not safe_url(url) or url.rstrip("/") in seen:
                     continue
 
                 if not safe_url(job["application_url"]):
                     job["application_url"] = url
 
-                seen.add(url)
+                seen.add(url.rstrip("/"))
 
                 if EARLY_CAREER.search(title):
                     job["match_reason"] = (

@@ -1,5 +1,8 @@
 import re
 from job_research import collect_jobs
+from job_region import classify_job
+
+GCC = {"United Arab Emirates", "Saudi Arabia", "Qatar", "Oman", "Bahrain", "Kuwait"}
 
 EARLY_CAREER = re.compile(
     r"\b(graduate|junior|trainee|intern|internship|"
@@ -81,6 +84,14 @@ def assess_job(job):
     if not early:
         reasons.append("Early-career eligibility unclear")
 
+    job.update(classify_job(job))
+    if job["location_group"] == "unknown":
+        reasons.append("Location unclear")
+    # Experienced titles are retained for review, not removed.
+    # An uncertain degree or authorization requirement is not a confirmed restriction.
+    if EXCLUDED_TITLE.search(title):
+        job["eligibility_category"] = "not_suitable"
+        job["eligibility_notes"] += "; Experienced or supervisory title (reviewable)"
     job["eligibility"] = "review" if reasons else "priority"
 
     job["match_reason"] = (
@@ -98,7 +109,11 @@ def screen_jobs(jobs):
 
     assessed.sort(
         key=lambda job: (
+            job["eligibility_category"] == "not_suitable",
             job["eligibility"] != "priority",
+            job["location_group"] == "unknown",
+            0 if job["location_group"] in {"chennai", "bengaluru", "kerala"} else
+            1 if job["country"] in GCC else 2,
             bool(re.search(r"\bintern(ship)?\b",
                            job["job_title"], re.I)),
             job["company"]
