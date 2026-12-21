@@ -3,7 +3,7 @@ import re
 
 PREFERRED = {
     "chennai": r"chennai|madras|sriperumbudur|oragadam|tambaram|chengalpattu|mahabalipuram",
-    "bengaluru": r"bengaluru|bangalore|whitefield|electronic city|devarajeevanahalli|devanahalli|yelahanka|hoskote|hosakote",
+    "bengaluru": r"bengaluru|bangalore|bengalooru|whitefield|electronic city|electronics city|devarajeevanahalli|devanahalli|yelahanka|hoskote|hosakote|marathahalli|bellandur|sarjapur|koramangala|indiranagar|hebbal|manyata|peenya|yeshwanthpur|yesvantpur|rajajinagar|jayanagar|jp nagar|banashankari|kengeri|kr puram|krishnarajapuram|mahadevapura|bommasandra|jigani|anekal|attibele|nelamangala|doddaballapur|dodballapur|bagalur|bidadi",
     "kerala": r"kerala|kochi|cochin|ernakulam|thiruvananthapuram|trivandrum|kollam|pathanamthitta|alappuzha|alleppey|kottayam|idukki|thrissur|trichur|palakkad|palghat|malappuram|kozhikode|calicut|wayanad|kannur|kasaragod|kasargod",
 }
 OTHER_INDIA = r"hyderabad|secunderabad|pune|mumbai|bombay|delhi|noida|gurgaon|gurugram|kolkata|calcutta|ahmedabad|vadodara|surat|coimbatore|trichy|tiruchirappalli|madurai|mysore|mysuru|hosur|nagpur|indore|lucknow|jaipur|bhubaneswar|visakhapatnam|kanpur|goa|rajkot|nashik|mangaluru|mangalore"
