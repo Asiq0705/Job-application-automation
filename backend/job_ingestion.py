@@ -77,7 +77,11 @@ def job_payload(job):
         "source": job["source"][:200],
         "job_url": job["job_url"],
         "application_url": job["application_url"][:2048],
-        "job_description": job["job_description"][:3000],
+        "job_description": (
+    job["job_description"]
+    .encode("utf-8")[:12000]
+    .decode("utf-8", errors="ignore")
+),
         "match_reason": job["match_reason"][:1000],
         **{field: job.get(field) for field in (
             "location_group", "country", "visa_status", "relocation_status",
