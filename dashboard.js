@@ -1,9 +1,16 @@
 "use strict";
 const Dashboard = (() => {
   const $ = id => document.getElementById(id);
-  let data = null, view = "overview", generation = 0, expiry = 0, healthGeneration = 0, health = null;
+  let data = null, view = "overview", generation = 0, expiry = 0, healthGeneration = 0, health = null, page = 0;
+  const PAGE_SIZE = 30;
   const headings = {
-    overview:["Overview","Review the opportunities stored in your private database."],
+    overview:["All opportunities","Browse the jobs stored in your private database."],
+    relevant:["Career matches","Explicitly matched to your profile. Requirements and availability still need verification."],
+    review:["Career review","Unscreened or uncertain career relevance. These are not rejected."],
+    unsuitable:["Unsuitable jobs","Career mismatch or location/eligibility exclusion. Records are retained."],
+    india:["India jobs","Jobs classified as India. Location and eligibility still need verification."],
+    international:["International jobs","Overseas opportunities. Visa and relocation support are not assumed."],
+    gmail:["Gmail staging","Review extracted job metadata before or after handoff. Handoff does not mean insertion or application."],
     automatic:["Automatic applications","Portals classified as eligible for automation. Submission is disabled."],
     manual:["Manual applications","Open official application links and apply personally."],
     pending:["Pending verification","These portals have not been classified. No automated action is allowed."],
@@ -23,43 +30,126 @@ const Dashboard = (() => {
   };
   const empty = text => $("records").append(node("div",text,"empty muted"));
   function clear() {
-    generation++;healthGeneration++;health=null;data=null;expiry=0;view="overview";$("search").value="";$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
+    generation++;healthGeneration++;health=null;data=null;expiry=0;view="overview";page=0;$("search").value="";$("gmail-filter").value="all";$("pagination").replaceChildren();$("pagination").hidden=true;$("records").replaceChildren();$("metrics").replaceChildren();$("data-status").textContent="";$("dashboard").hidden=true;
+  }
+  const friendly = value => val(value).replaceAll("_"," ");
+  const unsuitable = j => j.career_relevance==="not_relevant" || j.eligibility_category==="not_suitable";
+  const relevant = j => !unsuitable(j) && j.career_relevance==="relevant";
+  const careerReview = j => !unsuitable(j) && !relevant(j);
+  const inIndia = j => j.country==="India";
+  const abroad = j => j.location_group==="abroad";
+  function metric(label,value,note){
+    const card=node("div",null,"metric");
+    card.append(node("span",label),node("strong",Number.isSafeInteger(value)&&value>=0?String(value):"—"));
+    if(note)card.append(node("p",note,"small"));
+    $("metrics").append(card);
+  }
+  function pagination(list){
+    const bar=$("pagination");
+    bar.replaceChildren();bar.hidden=list.length<=PAGE_SIZE;
+    const max=Math.max(0,Math.ceil(list.length/PAGE_SIZE)-1);
+    page=Math.max(0,Math.min(page,max));
+    if(!bar.hidden){
+      const prev=node("button","Previous","secondary");
+      const next=node("button","Next","secondary");
+      prev.type=next.type="button";prev.disabled=page===0;next.disabled=page===max;
+      prev.addEventListener("click",()=>{page--;render();});
+      next.addEventListener("click",()=>{page++;render();});
+      bar.append(prev,node("span","Page "+(page+1)+" of "+(max+1)+" · "+list.length+" matches","small"),next);
+    }
+    return list.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE);
+  }
+  function noticeWindow(total,loaded,label){
+    if(Number.isSafeInteger(total)&&total>loaded){
+      $("records").append(node("p","Showing latest "+loaded+" of "+total+" "+label+". Search and filters cover this loaded window only; older records remain stored.","window-note"));
+    }
+  }
+  function renderGmail(){
+    const rows=data.gmailJobs, g=data.gmailSummary;
+    $("metrics").replaceChildren();
+    for(const [label,key] of [["Total staged","total"],["Awaiting screening","unscreened"],["Relevant","relevant"],["Uncertain","uncertain"],["Not relevant","not_relevant"],["Needs review","needs_review"],["Handed off","processed"],["Location holds","location_holds"],["Incomplete","incomplete"],["Conflicting","conflicting"],["Pending","pending"]])metric(label,g?.[key]);
+    $("records").replaceChildren();
+    $("filters").hidden=false;$("gmail-filter-wrap").hidden=false;
+    if(!data.upgraded){empty("Gmail staging data is unavailable. Install the dashboard SQL upgrade and refresh.");return;}
+    noticeWindow(g?.total,rows.length,"staged records");
+    const filter=$("gmail-filter").value, search=$("search").value.trim().toLowerCase();
+    const filtered=rows.filter(j=>{
+      const matches=filter==="all" || (filter==="unscreened" ? j.career_relevance==="unscreened" && j.metadata_status==="complete" && j.processing_status!=="processed" :
+        filter==="location_holds" ? !!j.location_hold_reason :
+        ["incomplete","conflicting"].includes(filter) ? j.metadata_status===filter :
+        ["needs_review","processed"].includes(filter) ? j.processing_status===filter :
+        j.career_relevance===filter);
+      return matches && [j.company,j.job_title,j.location,j.job_url,j.relevance_reason].some(x=>String(x??"").toLowerCase().includes(search));
+    });
+    const visible=pagination(filtered);
+    if(!visible.length)return empty("No matching staged candidates in the loaded records.");
+    for(const j of visible){
+      const card=node("div",null,"record"), head=node("div",null,"record-head");
+      const title=j.job_title|| (j.metadata_status==="conflicting"?"Conflicting job metadata":"Incomplete job metadata");
+      head.append(node("h3",title),node("span",friendly(j.career_relevance),"badge "+(j.career_relevance==="relevant"?"automatic":j.career_relevance==="not_relevant"?"manual":"")));
+      card.append(head,node("p",[j.company,j.location].filter(Boolean).join(" · ")||"Job details require verification.","muted"),
+        node("p","Metadata: "+friendly(j.metadata_status)+" · Queue: "+(j.processing_status==="processed"?"Handed off":friendly(j.processing_status)),"small"));
+      if(j.relevance_reason)card.append(node("p",j.relevance_reason));
+      if(j.location_hold_reason)card.append(node("p","Location hold: "+friendly(j.location_hold_reason),"small"));
+      if(j.metadata_status==="conflicting")card.append(node("p","Conflicting variants are withheld from this view; inspect the original listing before resolving.","small"));
+      const link=safeLink(j.job_url,"View original listing");
+      if(link){const foot=node("div",null,"record-footer");foot.append(link);card.append(foot);}
+      $("records").append(card);
+    }
   }
   function render(){
     if(!data || $("dashboard").hidden) return;
     document.querySelectorAll("[data-view]").forEach(b=>b.getAttribute("data-view")===view?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));
     $("view-title").textContent=headings[view][0];$("view-description").textContent=headings[view][1];
     $("workspace-notice").hidden=view==="health";
+    $("pagination").hidden=true;$("pagination").replaceChildren();$("gmail-filter-wrap").hidden=true;
     if(view==="health"){renderHealth();return;}
+    if(view==="gmail"){renderGmail();return;}
     const jobs=data.jobs, applications=data.applications, drafts=data.drafts;
     const jobMap=new Map(jobs.map(j=>[j.id,j]));
     const appMap=new Map(applications.map(a=>[a.id,a]));
     $("metrics").replaceChildren();
-    for(const [label,count] of [["Opportunities",jobs.length],["Automatic eligible",jobs.filter(j=>j.portal_type==="automatic").length],["Manual portals",jobs.filter(j=>j.portal_type==="manual").length],["Recorded applications",applications.length]]){
-      const card=node("div",null,"metric");card.append(node("span",label),node("strong",String(count)));$("metrics").append(card);
-    }
+    const stats=data.jobSummary;
+    for(const [label,key,local] of [
+      ["Stored jobs","total",jobs.length],["Career matches","relevant",jobs.filter(relevant).length],
+      ["Career review","review",jobs.filter(careerReview).length],["Unsuitable","unsuitable",jobs.filter(unsuitable).length],
+      ["India jobs","india",jobs.filter(inIndia).length],["International","international",jobs.filter(abroad).length]
+    ])metric(label,stats?.[key]??local);
+    metric("Recorded applications (loaded)",applications.length);
+    metric("Drafts (loaded)",drafts.length);
     $("filters").hidden=["applications","drafts"].includes(view);
     $("records").replaceChildren();
     if(view==="applications"){
       if(!applications.length)return empty("No applications recorded yet.");
-      for(const a of applications){
+      for(const a of pagination(applications)){
         const j=jobMap.get(a.job_id);const card=node("div",null,"record");card.append(node("h3",j?val(j.job_title):"Linked job unavailable"),node("p",j?val(j.company):"","muted"),node("p",val(a.application_method).replaceAll("_"," ")+" · "+val(a.status).replaceAll("_"," ")),node("p","Applied: "+val(a.applied_at),"small"));if(a.notes)card.append(node("p",a.notes));$("records").append(card);
       }
       return;
     }
     if(view==="drafts"){
       if(!drafts.length)return empty("No application drafts have been prepared.");
-      for(const d of drafts){const card=node("div",null,"record");const j=jobMap.get(appMap.get(d.application_id)?.job_id);card.append(node("h3",j?val(j.job_title)+" · "+val(j.company):"Application draft"),node("p",val(d.draft_type)+" · Version "+val(d.version),"small"));if(d.recipient)card.append(node("p","Recipient: "+d.recipient));if(d.subject)card.append(node("p","Subject: "+d.subject));if(d.body)card.append(node("pre",d.body));if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));$("records").append(card);}
+      for(const d of pagination(drafts)){const card=node("div",null,"record");const j=jobMap.get(appMap.get(d.application_id)?.job_id);card.append(node("h3",j?val(j.job_title)+" · "+val(j.company):"Application draft"),node("p",val(d.draft_type)+" · Version "+val(d.version),"small"));if(d.recipient)card.append(node("p","Recipient: "+d.recipient));if(d.subject)card.append(node("p","Subject: "+d.subject));if(d.body)card.append(node("pre",d.body));if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));$("records").append(card);}
       return;
     }
     const category={automatic:"automatic",manual:"manual",pending:"pending_verification"}[view];
+    const filter={relevant,review:careerReview,unsuitable,india:inIndia,international:abroad}[view];
     const search=$("search").value.trim().toLowerCase();
-    const filtered=jobs.filter(j=>(!category||j.portal_type===category)&&[j.company,j.job_title,j.location].some(x=>String(x??"").toLowerCase().includes(search)));
-    if(!filtered.length)return empty(search?"No matching opportunities.":"No opportunities in this section yet. New records will appear when research is connected.");
-    for(const j of filtered){
+    const filtered=jobs.filter(j=>(!category||j.portal_type===category)&&(!filter||filter(j))&&[j.company,j.job_title,j.location,j.source,j.country].some(x=>String(x??"").toLowerCase().includes(search)));
+    if(!data.upgraded)$("records").append(node("p","Extended job and Gmail fields are unavailable until the dashboard SQL upgrade is installed.","window-note"));
+    noticeWindow(stats?.total,jobs.length,"jobs");
+    const visible=pagination(filtered);
+    if(!visible.length)return empty(search?"No matching opportunities.":"No opportunities in this section yet.");
+    for(const j of visible){
       const card=node("div",null,"record"), head=node("div",null,"record-head");
       head.append(node("h3",val(j.job_title)),node("span",labels[j.portal_type]||"Unknown portal type","badge "+(j.portal_type==="automatic"?"automatic":j.portal_type==="manual"?"manual":"")));
       card.append(head,node("p",val(j.company)+" · "+val(j.location),"muted"),node("p","Status: "+val(j.status).replaceAll("_"," ")+(j.match_score!=null?" · Match: "+j.match_score+"%":""),"small"));
+      const tags=node("div",null,"job-tags");
+      for(const [value,kind] of [[j.career_relevance||"unscreened",j.career_relevance==="relevant"?"automatic":j.career_relevance==="not_relevant"?"manual":""],[j.eligibility_category||"eligibility unverified",""],[j.location_group||"location unverified",""]])tags.append(node("span",friendly(value),"badge "+kind));
+      card.append(tags);
+      card.append(node("p","Country: "+val(j.country)+" · Visa: "+friendly(j.visa_status)+" · Relocation: "+friendly(j.relocation_status),"small"),
+        node("p","Decision: "+friendly(j.decision_status)+" · Source: "+val(j.source),"small"));
+      if(j.career_relevance_reason)card.append(node("p",j.career_relevance_reason));
+      if(j.eligibility_notes)card.append(node("p",j.eligibility_notes,"small"));
       if(j.match_reason)card.append(node("p",j.match_reason));
       if(j.restriction_reason)card.append(node("p","Restriction: "+j.restriction_reason,"small"));
       if(j.job_description){const details=node("details");details.append(node("summary","Job description"),node("pre",j.job_description));card.append(details);}
@@ -103,6 +193,14 @@ const Dashboard = (() => {
   }
   function renderHealth(){
     $("metrics").replaceChildren();$("records").replaceChildren();$("filters").hidden=true;
+    const st=data?.storage;
+    if(st && Number.isFinite(st.database_bytes)&&st.database_bytes>=0&&st.database_limit_bytes===500000000){
+      const pct=st.database_bytes*100/st.database_limit_bytes;
+      const storageState=pct>=85?"Critical — ingestion protection threshold":pct>=70?"Warning":"Normal";
+      healthMetric("Database storage",(st.database_bytes/1e6).toFixed(2)+" / 500 MB",pct.toFixed(2)+"% · "+storageState);
+      healthMetric("Main queue waiting",countText(st.waiting_jobs),"Snapshot when dashboard loaded");
+      healthMetric("Storage measured",timeText(Date.parse(st.measured_at)),"Refresh overview for a new storage snapshot");
+    }
     if(!health)return;
     const logs=health.logs, now=health.serverTime, latest=logs[0];
     const lastSuccess=logs.find(l=>l.status==="success");
@@ -170,14 +268,18 @@ const Dashboard = (() => {
       if(!payload)return false;
       expiry=Date.parse(payload.expires_at);
       if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
-      data={jobs:payload.jobs??[],applications:payload.applications??[],drafts:payload.drafts??[]};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
+      if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
+      data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
+        upgraded:payload.dashboard_version===2,
+        jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
+        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
     finally{if(ticket===generation)$("refresh").disabled=false;}
   }
   document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{
-    healthGeneration++;health=null;view=b.dataset.view;$("search").value="";
+    healthGeneration++;health=null;view=b.dataset.view;page=0;$("search").value="";$("gmail-filter").value="all";
     if(data){$("data-status").textContent="";render();if(view==="health")void loadHealth();}
   }));
-  $("search").addEventListener("input",render);$("refresh").addEventListener("click",async()=>{if(view==="health"){await loadHealth();return;}if(!await load().catch(()=>false)){clear();document.dispatchEvent(new Event("career-access-expired"));}});
+  $("search").addEventListener("input",()=>{page=0;render();});$("gmail-filter").addEventListener("change",()=>{page=0;render();});$("refresh").addEventListener("click",async()=>{if(!await load().catch(()=>false)){clear();document.dispatchEvent(new Event("career-access-expired"));}});
   return {load,clear,expiresAt:()=>expiry};
 })();

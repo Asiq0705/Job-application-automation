@@ -17,3 +17,10 @@
 .health-count{background:var(--bg);border:1px solid var(--line);padding:12px;border-radius:8px}
 .health-count strong{display:block;font-size:24px;margin-top:6px}
 .health-heading{margin-top:25px}
+
+/* Career and Gmail review controls */
+.job-tags{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.window-note{padding:11px 14px;border:1px solid var(--line);border-radius:9px;background:var(--raised);color:var(--muted);font-size:13px}
+.pagination{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center;margin:20px 0}
+#gmail-filter-wrap label{margin-top:12px}
+.metric .small{margin:6px 0 0}
