@@ -31,7 +31,7 @@ const Dashboard = (() => {
     automatic:["Automatic applications","Portals classified as eligible for automation. Submission is disabled."],
     manual:["Manual applications","Open official application links and apply personally."],
     pending:["Pending verification","These portals have not been classified. No automated action is allowed."],
-    applications:["Application history","Track drafts and applications you explicitly confirm as submitted."],
+    applications:["Application history","Track confirmed submissions, employer responses and follow-ups."],
     resume:["Private résumé","Upload and manage one PDF in your private database."],
     profile:["Application profile","Save reusable details privately. Nothing is shared with employers."],
     drafts:["Draft review","Review saved application drafts. Nothing is sent or submitted."],
@@ -155,9 +155,15 @@ const Dashboard = (() => {
     $("filters").hidden=["applications","drafts"].includes(view);
     $("records").replaceChildren();
     if(view==="applications"){
+      const confirmed=applications.filter(a=>a.status==="applied"&&a.applied_at);
+      if(data.trackingEnabled){
+        metric("Follow-ups due (loaded)",confirmed.filter(a=>followupDue(a,trackingFor(a))).length);
+        metric("Interviews (loaded)",confirmed.filter(a=>trackingStatus(trackingFor(a))==="interview").length);
+        metric("Offers (loaded)",confirmed.filter(a=>trackingStatus(trackingFor(a))==="offer").length);
+      }
       if(!applications.length)return empty("No applications recorded yet.");
       for(const a of pagination(applications)){
-        const j=jobMap.get(a.job_id);const card=node("div",null,"record");card.append(node("h3",j?val(j.job_title):"Linked job unavailable"),node("p",j?val(j.company):"","muted"),node("p",val(a.application_method).replaceAll("_"," ")+" · "+val(a.status).replaceAll("_"," ")),node("p","Applied: "+val(a.applied_at),"small"));if(a.notes)card.append(node("p",a.notes));$("records").append(card);
+        const j=jobMap.get(a.job_id);const card=node("div",null,"record");card.append(node("h3",j?val(j.job_title):"Linked job unavailable"),node("p",j?val(j.company):"","muted"),node("p",val(a.application_method).replaceAll("_"," ")+" · "+val(a.status).replaceAll("_"," ")),node("p","Applied: "+val(a.applied_at),"small"));if(a.notes)card.append(node("p",a.notes));if(a.status==="applied"&&a.applied_at)renderTracking(card,a,j);$("records").append(card);
       }
       return;
     }
@@ -227,6 +233,75 @@ const Dashboard = (() => {
       if(data.preparationEnabled&&j.decision_status==="selected"){renderDynamicPreparation(card,j);if(view==="selected")renderExternalActions(card,j);}
       $("records").append(card);
     }
+  }
+  const trackerStatuses={awaiting_response:"Awaiting response",acknowledged:"Acknowledged",interview:"Interview",offer:"Offer received",rejected:"Rejected by employer",withdrawn:"Withdrawn"};
+  const trackingFor=a=>data.trackingRows.find(t=>t.application_id===a.id)||{};
+  const trackingStatus=t=>Object.hasOwn(trackerStatuses,t?.response_status)?t.response_status:"awaiting_response";
+  const followupAt=(a,t)=>{
+    if(!["awaiting_response","acknowledged"].includes(trackingStatus(t)))return null;
+    const dates=[a.applied_at,t?.last_followup_at,t?.last_response_at].map(Date.parse).filter(Number.isFinite);
+    return dates.length?Math.max(...dates)+7*86400000:null;
+  };
+  const followupDue=(a,t)=>{const d=followupAt(a,t);return d!==null&&Date.now()>=d;};
+  const fieldLabel=(text,el)=>{const label=node("label",text);label.append(el);return label;};
+  function renderTracking(card,a,j){
+    const area=node("div",null,"decision-controls");
+    area.append(node("h3","Response and follow-up tracking"));
+    if(!data.trackingEnabled){area.append(node("p","Tracking service unavailable. Check the Step 87 SQL and refresh.","small"));card.append(area);return;}
+    const t=trackingFor(a), state=trackingStatus(t), due=followupAt(a,t);
+    area.append(node("p","Response: "+trackerStatuses[state]),node("p",due===null?"Routine follow-up reminders paused for this response status.":(followupDue(a,t)?"Follow-up due · ":"Suggested follow-up · ")+new Date(due).toLocaleDateString(),"small"));
+    if(t.last_followup_at)area.append(node("p","Last confirmed follow-up: "+new Date(t.last_followup_at).toLocaleString(),"small"));
+    const company=String(j?.company||"").trim();
+    if(company){
+      const search=company.replace(/[^\p{L}\p{N} .&'-]/gu," ").trim();
+      if(search)area.append(safeLink("https://mail.google.com/mail/u/0/#search/"+encodeURIComponent('"'+search+'"'),"Check employer messages in Gmail"));
+    }
+    const select=node("select");
+    for(const [value,label] of Object.entries(trackerStatuses)){const opt=node("option",label);opt.value=value;select.append(opt);}
+    select.value=state;
+    const notes=node("textarea");notes.maxLength=1000;notes.rows=3;notes.placeholder="Optional short note; do not paste private email contents.";
+    area.append(fieldLabel("Response status",select),fieldLabel("Update note",notes));
+    const save=node("button","Record response","secondary");save.type="button";save.disabled=decisionPending;
+    save.addEventListener("click",()=>{if(!window.confirm("Record this response status based on what you have verified?"))return;void saveTracking(a,t,"response",select.value,notes.value);});
+    area.append(save);
+    if(Array.isArray(t.events)&&t.events.length){
+      const history=node("details",null,"eligibility-details");history.append(node("summary","Recent tracking history"));
+      for(const e of t.events){history.append(node("p",(e.event_kind==="followup"?"Follow-up sent (confirmed)":(trackerStatuses[e.response_status]||"Response updated"))+" · "+new Date(e.recorded_at).toLocaleString(),"small"));if(e.note)history.append(node("p",e.note,"small"));}
+      area.append(history);
+    }
+    if(j&&company&&due!==null){
+      const draft=node("details",null,"eligibility-details");
+      draft.append(node("summary","Prepare follow-up email"));
+      const subject=node("input");subject.type="text";subject.maxLength=250;subject.value="Follow-up: "+String(j.job_title||"Application").replace(/[\r\n]/g," ").slice(0,180);
+      const body=node("textarea");body.rows=6;body.maxLength=6000;
+      const name=String(data.profile?.details?.name||"").trim();
+      body.value="Dear Sir/Madam,\n\nI wanted to follow up on my application for the "+String(j.job_title||"position")+" at "+company+". I remain interested in the opportunity and would be grateful for any update on the status of my application.\n\nThank you for your time and consideration.\n\nKind regards"+(name?",\n"+name:"");
+      const copy=node("button","Copy follow-up email","secondary");copy.type="button";
+      copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText("Subject: "+subject.value+"\n\n"+body.value);$("data-status").textContent="Follow-up text copied. Review and paste into Gmail.";}catch{body.focus();body.select();$("data-status").textContent="Copy the selected email body and subject manually.";}});
+      draft.append(fieldLabel("Subject",subject),fieldLabel("Draft body",body),copy,safeLink("https://mail.google.com/","Open Gmail"),node("p","Verify the recipient and save as a Gmail draft yourself. Nothing is sent or created automatically.","small"));
+      area.append(draft);
+      const sent=node("button","Record follow-up sent","secondary");sent.type="button";sent.disabled=decisionPending;
+      sent.addEventListener("click",()=>{if(!window.confirm("Have you actually sent this follow-up to the employer? Only record real sent messages."))return;void saveTracking(a,t,"followup",null,"");});
+      area.append(sent);
+    }
+    card.append(area);
+  }
+  async function saveTracking(a,t,kind,status,note){
+    if(decisionPending||!data?.trackingEnabled||$("dashboard").hidden)return;
+    const token=readDevice(),ticket=generation;
+    const expired=()=>{clear();document.dispatchEvent(new Event("career-access-expired"));};
+    if(!token||isIdle()||Date.now()>=expiry){expired();return;}
+    decisionPending=true;$("refresh").disabled=true;render();$("data-status").textContent="Recording tracking event…";
+    try{
+      const {data:result,error}=await client.rpc("career_application_tracking",{p_token:token,p_action:"record",p_data:{application_id:a.id,expected_event_id:t.latest_event_id??null,event_kind:kind,response_status:status,note,confirmed:true}});
+      if(ticket!==generation)return;
+      if(error)throw new Error("Tracking update not confirmed. Refresh before retrying.");
+      if(!result){expired();return;}
+      if(result.ok!==true)throw new Error("Tracking update refused or stale. Refresh before retrying.");
+      if(!await load()) {expired();return;}
+      $("data-status").textContent="Tracking event recorded. No email sent.";
+    }catch(e){if(ticket===generation)$("data-status").textContent=e.message||"Tracking update unavailable.";}
+    finally{if(ticket===generation){decisionPending=false;$("refresh").disabled=false;render();}}
   }
   function renderPortalInspection(card,j){
     const area=node("div",null,"decision-controls");
@@ -906,11 +981,16 @@ const Dashboard = (() => {
         upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,resumeEnabled:payload.resume_version===1,resume:payload.resume??null,
         portalInspectionEnabled:payload.portal_inspection_version===1,portalInspections:Array.isArray(payload.portal_inspections)?payload.portal_inspections:[],
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
-        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null,emailDraftEnabled:false,emailDraftQueue:[]};
+        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null,emailDraftEnabled:false,emailDraftQueue:[],trackingEnabled:false,trackingRows:[]};
       try{
         const {data:q,error:qe}=await client.rpc("career_gmail_draft_owner",{p_token:token,p_action:"read",p_data:{}});
         if(ticket!==generation)return false;
         if(!qe&&q?.ok===true&&Array.isArray(q.rows)){data.emailDraftEnabled=true;data.emailDraftQueue=q.rows;}
+      }catch(_){}
+      try{
+        const {data:t,error:te}=await client.rpc("career_application_tracking",{p_token:token,p_action:"read",p_data:{}});
+        if(ticket!==generation)return false;
+        if(!te&&t?.ok===true&&Array.isArray(t.rows)){data.trackingEnabled=true;data.trackingRows=t.rows;}
       }catch(_){}
       if(ticket!==generation||Date.now()>=expiry)return false;
       $("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
