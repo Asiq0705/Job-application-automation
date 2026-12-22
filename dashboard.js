@@ -280,7 +280,7 @@ const Dashboard = (() => {
       copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText("Subject: "+subject.value+"\n\n"+body.value);$("data-status").textContent="Follow-up text copied. Review and paste into Gmail.";}catch{body.focus();body.select();$("data-status").textContent="Copy the selected email body and subject manually.";}});
       draft.append(fieldLabel("Subject",subject),fieldLabel("Draft body",body),copy,safeLink("https://mail.google.com/","Open Gmail"),node("p","Verify the recipient and save as a Gmail draft yourself. Nothing is sent or created automatically.","small"));
       area.append(draft);
-      if(followupDue(a,t))renderHRPilot(area,j,"followup",due);
+      if(followupDue(a,t))renderHRPilot(area,j,"followup",due,a,t);
       const sent=node("button","Record follow-up sent","secondary");sent.type="button";sent.disabled=decisionPending;
       sent.addEventListener("click",()=>{if(!window.confirm("Have you actually sent this follow-up to the employer? Only record real sent messages."))return;void saveTracking(a,t,"followup",null,"");});
       area.append(sent);
@@ -470,9 +470,23 @@ const Dashboard = (() => {
     else area.append(node("p","No matching résumé reference. You may fill text but must handle résumé manually.","small"));
     card.append(area);
   }
-  function renderHRPilot(area,j,kind,due=null){
+  function renderHRPilot(area,j,kind,due=null,a=null,t=null){
+    const cycle=kind==="application"?"initial":new Date(due).toISOString().slice(0,10);
+    if(!data.hrQueueEnabled){
+      area.append(node("p","HR automatic queue unavailable. Refresh after installing its SQL. No draft queued.","small"));return;
+    }
+    const existing=data.hrQueue.find(x=>x.job_id===j.id&&x.kind===kind&&x.cycle===cycle&&x.state!=="cancelled");
+    if(existing){
+      const descriptions={queued:"Approved draft waiting for automatic Gmail worker.",creating:"Draft creation in progress or acknowledgement uncertain. Check Gmail before any further action.",created:"Gmail draft created. Review To/CC, content and attachment before sending.",needs_review:"Creation blocked or uncertain. Inspect Gmail and worker logs; auto-retry disabled."};
+      area.append(node("h3","HR draft status"),node("p",descriptions[existing.state]||"Unknown queue state","small"),node("p","To: "+val(existing.to)+" · CC: "+val(existing.cc)+" · Subject: "+val(existing.subject),"small"));
+      if(existing.state==="queued"){
+        const cancel=node("button","Cancel queued HR draft","secondary");cancel.type="button";
+        cancel.addEventListener("click",()=>void hrQueueAction("cancel",{id:existing.id}));area.append(cancel);
+      }
+      return;
+    }
     const box=node("details",null,"eligibility-details");
-    box.append(node("summary","HR contact research and To/CC draft"),node("p","Use ChatGPT web research and your Gmail history. Review real published application contacts; this pilot has no paid search API. It exports an approved draft to the separate draft-only worker.", "small"));
+    box.append(node("summary","HR contact research and To/CC draft"),node("p","Use ChatGPT web research and your Gmail history. Review real published application contacts; this pilot has no paid search API. It queues an approved draft for the separate automatic draft-only worker.", "small"));
     const job={id:j.id,company:j.company,role:j.job_title,location:j.location,url:j.application_url||j.job_url};
     const profile=data.profile?.details||{};
     const prompt=node("textarea");prompt.rows=7;prompt.value=HRDraft.prompt(job,kind,[profile.education,profile.skills,profile.experience].filter(Boolean).join("\n"));
@@ -493,19 +507,19 @@ const Dashboard = (() => {
     const body=node("textarea");body.rows=7;body.maxLength=6000;
     const mid=node("input");mid.maxLength=250;
     box.append(fieldLabel("Reviewed subject",subject),fieldLabel("Reviewed body",body));
-    if(kind==="followup")box.append(fieldLabel("Original sent email RFC Message-ID (from Gmail Show original; blank only for new thread)",mid));
+    if(kind==="followup")box.append(fieldLabel("Latest sent email RFC Message-ID (Gmail Show original; required for email applications, optional for portal applications)",mid));
     const checks=node("input");checks.type="checkbox";
     box.append(fieldLabel("I checked Gmail Sent/Drafts, application status and employer responses. This is not a duplicate; no reply requires stopping follow-ups.",checks));
     const confirm=node("input");confirm.type="checkbox";
     box.append(fieldLabel("I approve this exact To/CC, subject and body for draft creation only.",confirm));
     const preview=node("p","No verified recipient yet.","small");box.append(preview);
-    const button=node("button","Copy approved draft JSON","secondary");button.type="button";button.disabled=true;
+    const button=node("button","Approve and queue HR draft","secondary");button.type="button";button.disabled=true;
     const contacts=()=>fields.filter(f=>f.addr.value.trim()).map(f=>({kind:f.type,email:f.addr.value,source:f.url.value,evidence:f.evidence.value,approved:f.approved.checked,purpose:"applications"}));
     const update=()=>{
       try{
         if(fields.some(f=>f.addr.value.trim()&&!f.approved.checked))throw Error("Approve or clear each entered address");
         const r=HRDraft.recipients(contacts());preview.textContent="To: "+r.to+" · CC: "+(r.cc||"None");
-        button.disabled=!checks.checked||!confirm.checked||!subject.value.trim()||!body.value.trim();
+        button.disabled=decisionPending||!checks.checked||!confirm.checked||!subject.value.trim()||!body.value.trim()||(kind==="followup"&&a?.application_method==="email"&&!mid.value.trim());
       }catch(e){preview.textContent=e.message;button.disabled=true;}
     };
     for(const f of fields)for(const el of [f.addr,f.url,f.evidence,f.approved])el.addEventListener("input",()=>{confirm.checked=false;update();});
@@ -514,12 +528,12 @@ const Dashboard = (() => {
     button.addEventListener("click",async()=>{
       try{
         const item=HRDraft.payload({job,kind,cycle:due?new Date(due).toISOString().slice(0,10):"",contacts:contacts(),subject:subject.value,body:body.value,approved:confirm.checked,checks:checks.checked,originalMessageId:mid.value.trim()});
-        const raw=JSON.stringify(item);
-        if(new TextEncoder().encode(raw).length>8500)throw Error("Draft exceeds worker property size; shorten evidence or body");
-        await navigator.clipboard.writeText(raw);preview.textContent="Approved JSON copied. Paste into configured Apps Script property HR_APPROVED_DRAFT and run the pilot worker. Nothing sent.";
+        if(kind==="followup"&&a?.application_method==="email"&&!mid.value.trim())throw Error("Original sent message ID required");
+        if(!window.confirm("Queue this exact reviewed email as a Gmail draft? No email will be sent."))return;
+        await hrQueueAction("queue",{payload:item,checked:checks.checked,decision_at:j.decision_at??null,application_id:a?.id??null,expected_event_id:t?.latest_event_id??null});
       }catch(e){preview.textContent=e.message;}
     });
-    box.append(button,node("p","Check the original Gmail thread when following up. Attach résumé manually in Gmail after draft creation. Never share the approved JSON publicly.","small"));area.append(box);
+    box.append(button,node("p","New application drafts include the registered master résumé. Follow-ups do not attach it again. Review the actual Gmail draft before sending. Refresh this page to see queue progress.","small"));area.append(box);
   }
   function renderExternalActions(card,j){
     const area=node("details",null,"decision-controls");area.append(node("summary","Manual application and HR email"));
@@ -532,8 +546,9 @@ const Dashboard = (() => {
     copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(prompt.value);$("data-status").textContent="HR email prompt copied.";}catch{prompt.focus();prompt.select();$("data-status").textContent="Press Ctrl+C to copy the selected prompt.";}});
     const chat=safeLink("https://chatgpt.com/","Open ChatGPT ↗"),mail=safeLink("https://mail.google.com/","Open Gmail ↗");
     const row=node("div",null,"decision-actions");row.append(copy);if(chat)row.append(chat);if(mail)row.append(mail);area.append(row);
-    renderEmailDraftQueue(area,j);
-    if(relevant(j)&&j.status==="shortlisted"&&!data.applications.some(a=>a.job_id===j.id&&a.status==="applied")&&!data.emailDraftQueue.some(x=>x.job_id===j.id&&x.state!=="cancelled"))renderHRPilot(area,j,"application");
+    if(data.emailDraftQueue.some(x=>x.job_id===j.id&&x.state!=="cancelled"))renderEmailDraftQueue(area,j);
+    else if(!data.emailDraftEnabled)area.append(node("p","Legacy queue status unavailable. Refresh before preparing a new draft.","small"));
+    if(relevant(j)&&j.status==="shortlisted"&&data.emailDraftEnabled&&!data.applications.some(a=>a.job_id===j.id&&a.status==="applied")&&!data.emailDraftQueue.some(x=>x.job_id===j.id&&x.state!=="cancelled"))renderHRPilot(area,j,"application");
     const existing=data.applications.filter(a=>a.job_id===j.id);
     if(existing.some(a=>a.status==="applied"&&a.applied_at))area.append(node("p","Submission already recorded.","small"));
     else if(existing.length<=1&&(!existing.length||["manual_portal","email"].includes(existing[0].application_method))){
@@ -581,6 +596,22 @@ const Dashboard = (() => {
       void emailDraftAction("queue",{job_id:j.id,decision_at:j.decision_at??null,recipient:recipient.value.trim(),subject:subject.value.trim(),body:body.value.trim(),approved:true});
     });
     area.append(confirm,request,node("p","The separate Google Apps Script worker creates the queued draft. One request per job; attachments must be added in Gmail. No automatic send.","small"));
+  }
+  async function hrQueueAction(action,payload){
+    if(decisionPending||!data?.hrQueueEnabled||$("dashboard").hidden)return;
+    const token=readDevice(),ticket=generation;
+    if(!token||isIdle()||Date.now()>=expiry){clear();document.dispatchEvent(new Event("career-access-expired"));return;}
+    decisionPending=true;$("refresh").disabled=true;
+    const controls=Array.from($("records").querySelectorAll("button,input,textarea,select"));
+    const old=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+    try{
+      const {data:result,error}=await client.rpc("career_hr_queue_owner",{p_token:token,p_action:action,p_data:payload});
+      if(ticket!==generation)return;
+      if(!error&&!result){clear();document.dispatchEvent(new Event("career-access-expired"));return;}
+      if(error||result?.ok!==true){$("data-status").textContent="HR queue operation refused or uncertain. Refresh and check status before retrying.";return;}
+      if(await load())$("data-status").textContent=action==="queue"?"Approved HR draft queued. The scheduled worker will create a Gmail draft. No email sent.":"Queued HR draft cancelled.";
+    }catch(_){if(ticket===generation)$("data-status").textContent="HR queue result uncertain. Refresh before retrying.";}
+    finally{if(ticket===generation){decisionPending=false;$("refresh").disabled=false;controls.forEach((el,i)=>el.disabled=old[i]);}}
   }
   async function emailDraftAction(action,payload){
     if(decisionPending||!data?.emailDraftEnabled||$("dashboard").hidden)return;
@@ -1034,7 +1065,7 @@ const Dashboard = (() => {
         upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,resumeEnabled:payload.resume_version===1,resume:payload.resume??null,
         portalInspectionEnabled:payload.portal_inspection_version===1,portalInspections:Array.isArray(payload.portal_inspections)?payload.portal_inspections:[],
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
-        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null,emailDraftEnabled:false,emailDraftQueue:[],trackingEnabled:false,trackingRows:[]};
+        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null,emailDraftEnabled:false,emailDraftQueue:[],trackingEnabled:false,trackingRows:[],hrQueueEnabled:false,hrQueue:[]};
       try{
         const {data:q,error:qe}=await client.rpc("career_gmail_draft_owner",{p_token:token,p_action:"read",p_data:{}});
         if(ticket!==generation)return false;
@@ -1044,6 +1075,11 @@ const Dashboard = (() => {
         const {data:t,error:te}=await client.rpc("career_application_tracking",{p_token:token,p_action:"read",p_data:{}});
         if(ticket!==generation)return false;
         if(!te&&t?.ok===true&&Array.isArray(t.rows)){data.trackingEnabled=true;data.trackingRows=t.rows;}
+      }catch(_){}
+      try{
+        const {data:h,error:he}=await client.rpc("career_hr_queue_owner",{p_token:token,p_action:"read",p_data:{}});
+        if(ticket!==generation)return false;
+        if(!he&&h?.ok===true&&Array.isArray(h.rows)){data.hrQueueEnabled=true;data.hrQueue=h.rows;}
       }catch(_){}
       if(ticket!==generation||Date.now()>=expiry)return false;
       $("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
