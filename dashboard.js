@@ -205,9 +205,31 @@ const Dashboard = (() => {
       if(footer.childNodes.length)card.append(footer);
       if(j.portal_type==="manual"&&!apply)card.append(node("p","No verified HTTPS application link is stored.","small"));
       renderDecision(card,j);
+      if(data.portalInspectionEnabled&&j.decision_status==="selected")renderPortalInspection(card,j);
       if(data.preparationEnabled&&j.decision_status==="selected"&&pilot(j))renderPreparation(card,j);
       $("records").append(card);
     }
+  }
+  function renderPortalInspection(card,j){
+    const area=node("div",null,"decision-controls");
+    area.append(node("h3","Application portal inspection"));
+    const item=data.portalInspections.find(x=>x.job_id===j.id);
+    if(!item?.result){
+      area.append(node("p","Awaiting inspection. Run Inspect Selected Career Portals in GitHub Actions, then refresh data.","small"));
+    }else{
+      const r=item.result;
+      area.append(node("p",friendly(r.adapter)+" · "+friendly(r.status),"badge"));
+      area.append(node("p",val(r.reason),"small"));
+      area.append(node("p","Inspected: "+new Date(item.inspected_at).toLocaleString(),"small"));
+      if(r.status==="inspected"&&Array.isArray(r.fields)){
+        const details=node("details",null,"eligibility-details");
+        details.append(node("summary","Detected form controls ("+r.fields.length+")"));
+        for(const f of r.fields)details.append(node("p",(f.group?f.group+" — ":"")+val(f.label)+" · "+val(f.type)+(f.required_marker?" · Required marker":""),"small"));
+        details.append(node("p","Preliminary metadata only. Verify all requirements, consent and attachment fields. No permission to automate submission is inferred.","small"));
+        area.append(details);
+      }
+    }
+    card.append(area);
   }
   function renderDecision(card,j){
     if(!data.decisionEnabled)return;
@@ -247,6 +269,7 @@ const Dashboard = (() => {
         return;
       }
       if(result.id!==j.id||result.decision_status!==next||typeof result.decision_at!=="string")throw new Error("Unexpected response. Refresh before retrying.");
+      data.portalInspections=data.portalInspections.filter(x=>x.job_id!==j.id);
       j.decision_status=result.decision_status;j.decision_at=result.decision_at;j.status=result.status;
       $("data-status").textContent="Decision saved: "+decisionLabels[next]+". No application submitted.";
     }catch(e){if(current())$("data-status").textContent=e.message||"Decision not confirmed. Refresh before retrying.";}
@@ -577,7 +600,7 @@ const Dashboard = (() => {
     try{
       const token=readDevice();
       if(!token)return false;
-      const {data:payload,error}=await client.rpc("career_read_dashboard_resume",{p_token:token});
+      const {data:payload,error}=await client.rpc("career_read_dashboard_portals",{p_token:token});
       if(ticket!==generation)return false;
       if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
       if(!payload)return false;
@@ -586,6 +609,7 @@ const Dashboard = (() => {
       if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
       data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
         upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,resumeEnabled:payload.resume_version===1,resume:payload.resume??null,
+        portalInspectionEnabled:payload.portal_inspection_version===1,portalInspections:Array.isArray(payload.portal_inspections)?payload.portal_inspections:[],
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
         gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
