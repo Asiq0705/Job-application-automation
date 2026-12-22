@@ -31,6 +31,7 @@ const Dashboard = (() => {
     manual:["Manual applications","Open official application links and apply personally."],
     pending:["Pending verification","These portals have not been classified. No automated action is allowed."],
     applications:["Application history","Read-only tracking of your application methods and statuses."],
+    resume:["Private résumé","Upload and manage one PDF in your private database."],
     profile:["Application profile","Save reusable details privately. Nothing is shared with employers."],
     drafts:["Draft review","Edit and review the pilot draft. Approval is recorded locally; nothing is sent or submitted."],
     health:["System Health","Monitor recorded research executions, errors and scheduled-run freshness."]
@@ -123,6 +124,7 @@ const Dashboard = (() => {
     if(view==="health"){renderHealth();return;}
     if(view==="gmail"){renderGmail();return;}
     if(view==="profile"){renderProfile();return;}
+    if(view==="resume"){renderResume();return;}
     const jobs=data.jobs, applications=data.applications, drafts=data.drafts;
     const jobMap=new Map(jobs.map(j=>[j.id,j]));
     const appMap=new Map(applications.map(a=>[a.id,a]));
@@ -288,6 +290,86 @@ const Dashboard = (() => {
     return fieldsMap;
   }
   const collect=fields=>Object.fromEntries(Object.entries(fields).map(([key,el])=>[key,el.value.trim()]));
+  const PDF_LIMIT=5242880;
+  const validResumeName=name=>typeof name==="string"&&/^[A-Za-z0-9_ .()-]{1,120}\.pdf$/i.test(name);
+  const pdfHeader=bytes=>bytes.length>=5&&bytes[0]===37&&bytes[1]===80&&bytes[2]===68&&bytes[3]===70&&bytes[4]===45;
+  function renderResume(){
+    $("metrics").replaceChildren();$("records").replaceChildren();$("filters").hidden=true;
+    if(!data.resumeEnabled){empty("Install the private résumé SQL upgrade.");return;}
+    const meta=data.resume??{version:0,has_resume:false};
+    const card=node("div",null,"record");
+    card.append(node("h3","Saved résumé"),node("p",meta.has_resume?meta.file_name:"No résumé uploaded.","muted"));
+    if(meta.has_resume){
+      card.append(node("p",Math.ceil(meta.size_bytes/1024)+" KB · Version "+meta.version,"small"));
+      const row=node("div",null,"decision-actions");
+      const down=node("button","Download PDF","secondary");down.type="button";down.disabled=decisionPending;
+      down.addEventListener("click",()=>void resumeAction("download"));
+      const del=node("button","Remove saved résumé","secondary reject-job");del.type="button";del.disabled=decisionPending;
+      del.addEventListener("click",()=>{if(window.confirm("Remove the saved résumé from the active database? This will not delete copies you previously downloaded or backups."))void resumeAction("delete");});
+      row.append(down,del);card.append(row);
+    }
+    const title=node("label",meta.has_resume?"Choose replacement PDF":"Choose résumé PDF");
+    const file=node("input");file.type="file";file.accept=".pdf,application/pdf";file.disabled=decisionPending;
+    file.setAttribute("aria-label","Choose résumé PDF");
+    title.append(file);
+    const upload=node("button",meta.has_resume?"Replace résumé":"Upload private résumé","secondary select-job");upload.type="button";upload.disabled=decisionPending;
+    upload.addEventListener("click",()=>{
+      const selected=file.files?.[0];
+      if(!selected){$("data-status").textContent="Choose a PDF first.";return;}
+      if(meta.has_resume&&!window.confirm("Replace the existing saved résumé?"))return;
+      void resumeAction("upload",selected);
+    });
+    card.append(title,node("p","PDF only · Maximum 5 MiB. Use a simple English filename ending in .pdf. No employer receives the file at this stage.","small"),upload);
+    $("records").append(card);
+  }
+  async function resumeAction(action,file){
+    if(decisionPending||!data?.resumeEnabled||$("dashboard").hidden)return;
+    const token=readDevice(),ticket=generation,meta=data.resume??{version:0};
+    const current=()=>generation===ticket&&data&&!$("dashboard").hidden;
+    const expired=()=>{clear();document.dispatchEvent(new Event("career-access-expired"));};
+    if(!token||isIdle()||Date.now()>=expiry){expired();return;}
+    decisionPending=true;$("refresh").disabled=true;
+    const controls=$("records").querySelectorAll("button,input");
+    const old=Array.from(controls).map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+    $("data-status").textContent=action==="download"?"Retrieving private PDF…":"Saving private résumé…";
+    try{
+      let filename=null,encoded=null;
+      if(action==="upload"){
+        if(!validResumeName(file?.name)||file.size<5||file.size>PDF_LIMIT)throw new Error("Choose a PDF up to 5 MiB with a simple filename.");
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        if(!current())return;
+        if(isIdle()||Date.now()>=expiry){expired();return;}
+        if(bytes.length>PDF_LIMIT||!pdfHeader(bytes))throw new Error("This file does not have a valid PDF header.");
+        let binary="";
+        for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        encoded=btoa(binary);filename=file.name;
+      }
+      const endpoint=action==="download"?"career_read_resume":"career_manage_resume";
+      const args={p_token:token,p_expected_version:meta.version};
+      if(action!=="download")Object.assign(args,{p_action:action,p_file_name:filename,p_base64:encoded});
+      const {data:result,error}=await client.rpc(endpoint,args);
+      if(!current())return;
+      if(error)throw new Error("Résumé operation not confirmed. Refresh and try again.");
+      if(!result||isIdle()||Date.now()>=expiry){expired();return;}
+      if(result.ok!==true)throw new Error("Résumé operation blocked. Check file details or refresh.");
+      if(action==="download"){
+        if(result.version!==meta.version||!validResumeName(result.file_name)||typeof result.base64!=="string"||result.base64.length>7100000)throw new Error("Unexpected PDF response.");
+        const binary=atob(result.base64.replace(/\s/g,""));
+        const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+        if(bytes.length>PDF_LIMIT||bytes.length!==result.size_bytes||!pdfHeader(bytes))throw new Error("PDF integrity check failed.");
+        const url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+        try{
+          const link=node("a");link.href=url;link.download=result.file_name;link.click();
+          $("data-status").textContent="Download requested.";
+        }finally{setTimeout(()=>URL.revokeObjectURL(url),10000);}
+        return;
+      }
+      if(result.version!==meta.version+1)throw new Error("Unexpected version. Refresh before retrying.");
+      view="resume";page=0;
+      if(await load())$("data-status").textContent=action==="upload"?"Private résumé saved. Nothing shared externally.":"Saved résumé removed.";
+    }catch(e){if(current())$("data-status").textContent=e.message||"Résumé operation failed.";}
+    finally{if(current()){decisionPending=false;$("refresh").disabled=false;controls.forEach((el,i)=>el.disabled=old[i]);}}
+  }
   function renderProfile(){
     $("metrics").replaceChildren();$("records").replaceChildren();$("filters").hidden=true;
     if(!data.profileEnabled){empty("Install the application profile SQL upgrade.");return;}
@@ -495,7 +577,7 @@ const Dashboard = (() => {
     try{
       const token=readDevice();
       if(!token)return false;
-      const {data:payload,error}=await client.rpc("career_read_dashboard_profile",{p_token:token});
+      const {data:payload,error}=await client.rpc("career_read_dashboard_resume",{p_token:token});
       if(ticket!==generation)return false;
       if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
       if(!payload)return false;
@@ -503,7 +585,7 @@ const Dashboard = (() => {
       if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
       if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
       data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
-        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,
+        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,resumeEnabled:payload.resume_version===1,resume:payload.resume??null,
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
         gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
