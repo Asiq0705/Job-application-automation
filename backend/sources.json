@@ -97,11 +97,12 @@
       "BH"
     ]
   },
- {
-  "company": "LAT Aerospace",
-  "type": "research_only",
-  "url": "https://www.lat.com/careers"
-},
+  {
+    "company": "LAT Aerospace",
+    "type": "ashby",
+    "url": "https://jobs.ashbyhq.com/lat",
+    "board": "lat"
+  },
   {
     "company": "Airbound",
     "type": "ashby",
@@ -299,5 +300,112 @@
     "type": "greenhouse",
     "board": "vardaspace",
     "url": "https://job-boards.greenhouse.io/vardaspace"
+  },
+  {
+    "company": "NewOrbit Space",
+    "type": "ashby",
+    "board": "neworbit",
+    "url": "https://jobs.ashbyhq.com/neworbit"
+  },
+  {
+    "company": "Loft Orbital / Orbitworks",
+    "type": "lever",
+    "board": "loftorbital",
+    "url": "https://jobs.lever.co/loftorbital"
+  },
+  {
+    "company": "Odys Aviation",
+    "type": "ashby",
+    "board": "odys-aviation",
+    "url": "https://jobs.ashbyhq.com/odys-aviation"
+  },
+  {
+    "company": "Astro Mechanica",
+    "type": "ashby",
+    "board": "astro-mechanica",
+    "url": "https://jobs.ashbyhq.com/astro-mechanica"
+  },
+  {
+    "company": "McLaren Racing",
+    "type": "smartrecruiters",
+    "board": "McLarenRacingLtd1",
+    "countries": [
+      "GB"
+    ]
+  },
+  {
+    "company": "Wabtec",
+    "type": "smartrecruiters",
+    "board": "wabtec",
+    "countries": [
+      "IN"
+    ]
+  },
+  {
+    "company": "Green Aero Propulsion",
+    "type": "research_only",
+    "url": "https://www.greenaero.in/careers/",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "Dream Aerospace",
+    "type": "research_only",
+    "url": "https://dreamaerospace.zohorecruit.in/jobs/Careers",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "Asteria Aerospace",
+    "type": "research_only",
+    "url": "https://www.asteria.co.in/careers",
+    "research_region": "Bengaluru"
+  },
+  {
+    "company": "The ePlane Company",
+    "type": "research_only",
+    "url": "https://eplane.zohorecruit.in/jobs/Careers",
+    "research_region": "Chennai"
+  },
+  {
+    "company": "ICEYE",
+    "type": "research_only",
+    "url": "https://www.iceye.com/careers/positions",
+    "research_region": "International"
+  },
+  {
+    "company": "ReOrbit",
+    "type": "research_only",
+    "url": "https://careers.reorbit.space/jobs",
+    "research_region": "International"
+  },
+  {
+    "company": "Sanad Aerotech",
+    "type": "research_only",
+    "url": "https://careers.sanad.ae/",
+    "research_region": "UAE"
+  },
+  {
+    "company": "Strata Manufacturing",
+    "type": "research_only",
+    "url": "https://www.strata.ae/career/",
+    "research_region": "UAE"
+  },
+  {
+    "company": "SAMI",
+    "type": "research_only",
+    "url": "https://sami.jobs.hr.cloud.sap/?locale=en_US",
+    "research_region": "Saudi Arabia"
+  },
+  {
+    "company": "Space Zone India",
+    "type": "research_only",
+    "url": "https://www.spacezoneindia.com/careers.php",
+    "research_region": "Thaiyur / Kelambakkam, Chennai"
+  },
+  {
+    "company": "Aeroin SpaceTech",
+    "type": "research_only",
+    "url": "https://www.aeroin.space/",
+    "research_region": "Perumbakkam, Chennai",
+    "hiring_updates_url": "https://in.linkedin.com/company/aeroinspacetech"
   }
 ]

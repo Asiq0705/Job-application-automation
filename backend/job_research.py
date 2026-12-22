@@ -13,7 +13,7 @@ SOURCES = Path(__file__).with_name("sources.json")
 
 ROLE_PATTERN = re.compile(
     r"\b(propulsion|aerospace|aeronautical|avionics|airworthiness|"
-    r"cfd|aerodynamics|simulation|thermal|"
+    r"cfd|aerodynamics?|aerodynamicists?|simulation|simulations|thermal|spacecraft|flight test|aircraft design|"
     r"fluid|fluids|mechanical|turbomachinery|turbine|aerothermal|"
     r"structural|structure|structures|stress|cae|fea|thermodynamics|flight physics|flight mechanics|heat transfer|powerplant|power plant|combustion|catia|cad|manufacturing engineer|manufacturing engineering|airframe|rotordynamics|flight dynamics|hvac|optomechanical|opto-mechanical|aeroacoustics|satellite systems)\b",
     re.IGNORECASE
@@ -212,7 +212,7 @@ def fetch_jobs(source, deadline=None):
     raise ValueError("Unsupported source type")
 
 
-COUNTRY_NAMES = {"IN": "India", "AE": "United Arab Emirates", "SA": "Saudi Arabia", "QA": "Qatar", "OM": "Oman", "KW": "Kuwait", "BH": "Bahrain"}
+COUNTRY_NAMES = {"IN": "India", "AE": "United Arab Emirates", "SA": "Saudi Arabia", "QA": "Qatar", "OM": "Oman", "KW": "Kuwait", "BH": "Bahrain", "GB": "United Kingdom"}
 
 
 def fetch_smartrecruiters(source, deadline):
@@ -301,6 +301,9 @@ def collect_jobs():
             print(f"Skipped - research only: {source['company']}")
         else:
             automated.append(source)
+    # Prioritize quick public feeds before multi-page/detail requests.
+    # Existing overall time budget is retained.
+    automated.sort(key=lambda source: source["type"] == "smartrecruiters")
     deadline = time.monotonic() + 95
     # Independent public boards can be fetched concurrently. The shared deadline
     # reserves time for the existing queue and storage safeguards.
@@ -328,6 +331,7 @@ def collect_jobs():
                 print(f"{company}: candidates after title and URL screening={len(matches)-before}", flush=True)
             except Exception as error:
                 print(f"{company}: retrieval failed ({type(error).__name__})", flush=True)
+    print(f"Source summary: configured={len(sources)}; automated={len(automated)}; returned={successful}; failed={len(automated)-successful}; manual watchlist={len(sources)-len(automated)}", flush=True)
     if successful == 0:
         raise RuntimeError("No automated sources succeeded")
 
