@@ -1,0 +1,33 @@
+name: Inspect Selected Career Portals
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: career-portal-inspection
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Load repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+
+      - name: Install Playwright Chromium
+        run: |
+          python3 -m pip install playwright==1.66.1
+          python3 -m playwright install --with-deps chromium
+
+      - name: Inspect selected public application forms
+        env:
+          CAREER_INGEST_KEY: ${{ secrets.CAREER_INGEST_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: python3 backend/portal_inspection.py
