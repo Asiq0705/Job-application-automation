@@ -280,6 +280,7 @@ const Dashboard = (() => {
       copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText("Subject: "+subject.value+"\n\n"+body.value);$("data-status").textContent="Follow-up text copied. Review and paste into Gmail.";}catch{body.focus();body.select();$("data-status").textContent="Copy the selected email body and subject manually.";}});
       draft.append(fieldLabel("Subject",subject),fieldLabel("Draft body",body),copy,safeLink("https://mail.google.com/","Open Gmail"),node("p","Verify the recipient and save as a Gmail draft yourself. Nothing is sent or created automatically.","small"));
       area.append(draft);
+      if(followupDue(a,t))renderHRPilot(area,j,"followup",due);
       const sent=node("button","Record follow-up sent","secondary");sent.type="button";sent.disabled=decisionPending;
       sent.addEventListener("click",()=>{if(!window.confirm("Have you actually sent this follow-up to the employer? Only record real sent messages."))return;void saveTracking(a,t,"followup",null,"");});
       area.append(sent);
@@ -469,6 +470,57 @@ const Dashboard = (() => {
     else area.append(node("p","No matching résumé reference. You may fill text but must handle résumé manually.","small"));
     card.append(area);
   }
+  function renderHRPilot(area,j,kind,due=null){
+    const box=node("details",null,"eligibility-details");
+    box.append(node("summary","HR contact research and To/CC draft"),node("p","Use ChatGPT web research and your Gmail history. Review real published application contacts; this pilot has no paid search API. It exports an approved draft to the separate draft-only worker.", "small"));
+    const job={id:j.id,company:j.company,role:j.job_title,location:j.location,url:j.application_url||j.job_url};
+    const profile=data.profile?.details||{};
+    const prompt=node("textarea");prompt.rows=7;prompt.value=HRDraft.prompt(job,kind,[profile.education,profile.skills,profile.experience].filter(Boolean).join("\n"));
+    box.append(fieldLabel("Research and writing prompt",prompt));
+    const copy=node("button","Copy research prompt","secondary");copy.type="button";
+    copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(prompt.value);$( "data-status").textContent="Prompt copied. Run it in ChatGPT with web search.";}catch{prompt.select();}});
+    box.append(copy,safeLink("https://chatgpt.com/","Open ChatGPT"));
+    const fields=[];
+    for(const [type,label] of [["recruitment","Recruitment inbox"],["hr","HR email"]]){
+      const addr=node("input");addr.type="email";addr.maxLength=254;
+      const url=node("input");url.type="url";url.maxLength=2048;
+      const evidence=node("input");evidence.maxLength=500;
+      const approved=node("input");approved.type="checkbox";
+      box.append(fieldLabel(label,addr),fieldLabel("Public evidence URL",url),fieldLabel("Short evidence of application use",evidence),fieldLabel("I verified this exact contact accepts applications",approved));
+      fields.push({type,addr,url,evidence,approved});
+    }
+    const subject=node("input");subject.maxLength=120;
+    const body=node("textarea");body.rows=7;body.maxLength=6000;
+    const mid=node("input");mid.maxLength=250;
+    box.append(fieldLabel("Reviewed subject",subject),fieldLabel("Reviewed body",body));
+    if(kind==="followup")box.append(fieldLabel("Original sent email RFC Message-ID (from Gmail Show original; blank only for new thread)",mid));
+    const checks=node("input");checks.type="checkbox";
+    box.append(fieldLabel("I checked Gmail Sent/Drafts, application status and employer responses. This is not a duplicate; no reply requires stopping follow-ups.",checks));
+    const confirm=node("input");confirm.type="checkbox";
+    box.append(fieldLabel("I approve this exact To/CC, subject and body for draft creation only.",confirm));
+    const preview=node("p","No verified recipient yet.","small");box.append(preview);
+    const button=node("button","Copy approved draft JSON","secondary");button.type="button";button.disabled=true;
+    const contacts=()=>fields.filter(f=>f.addr.value.trim()).map(f=>({kind:f.type,email:f.addr.value,source:f.url.value,evidence:f.evidence.value,approved:f.approved.checked,purpose:"applications"}));
+    const update=()=>{
+      try{
+        if(fields.some(f=>f.addr.value.trim()&&!f.approved.checked))throw Error("Approve or clear each entered address");
+        const r=HRDraft.recipients(contacts());preview.textContent="To: "+r.to+" · CC: "+(r.cc||"None");
+        button.disabled=!checks.checked||!confirm.checked||!subject.value.trim()||!body.value.trim();
+      }catch(e){preview.textContent=e.message;button.disabled=true;}
+    };
+    for(const f of fields)for(const el of [f.addr,f.url,f.evidence,f.approved])el.addEventListener("input",()=>{confirm.checked=false;update();});
+    for(const el of [subject,body,mid,checks])el.addEventListener("input",()=>{confirm.checked=false;update();});
+    confirm.addEventListener("change",update);
+    button.addEventListener("click",async()=>{
+      try{
+        const item=HRDraft.payload({job,kind,cycle:due?new Date(due).toISOString().slice(0,10):"",contacts:contacts(),subject:subject.value,body:body.value,approved:confirm.checked,checks:checks.checked,originalMessageId:mid.value.trim()});
+        const raw=JSON.stringify(item);
+        if(new TextEncoder().encode(raw).length>8500)throw Error("Draft exceeds worker property size; shorten evidence or body");
+        await navigator.clipboard.writeText(raw);preview.textContent="Approved JSON copied. Paste into configured Apps Script property HR_APPROVED_DRAFT and run the pilot worker. Nothing sent.";
+      }catch(e){preview.textContent=e.message;}
+    });
+    box.append(button,node("p","Check the original Gmail thread when following up. Attach résumé manually in Gmail after draft creation. Never share the approved JSON publicly.","small"));area.append(box);
+  }
   function renderExternalActions(card,j){
     const area=node("details",null,"decision-controls");area.append(node("summary","Manual application and HR email"));
     const listing=safeLink(j.application_url||j.job_url,"Open original application manually ↗");if(listing)area.append(listing);
@@ -481,6 +533,7 @@ const Dashboard = (() => {
     const chat=safeLink("https://chatgpt.com/","Open ChatGPT ↗"),mail=safeLink("https://mail.google.com/","Open Gmail ↗");
     const row=node("div",null,"decision-actions");row.append(copy);if(chat)row.append(chat);if(mail)row.append(mail);area.append(row);
     renderEmailDraftQueue(area,j);
+    if(relevant(j)&&j.status==="shortlisted"&&!data.applications.some(a=>a.job_id===j.id&&a.status==="applied")&&!data.emailDraftQueue.some(x=>x.job_id===j.id&&x.state!=="cancelled"))renderHRPilot(area,j,"application");
     const existing=data.applications.filter(a=>a.job_id===j.id);
     if(existing.some(a=>a.status==="applied"&&a.applied_at))area.append(node("p","Submission already recorded.","small"));
     else if(existing.length<=1&&(!existing.length||["manual_portal","email"].includes(existing[0].application_method))){
