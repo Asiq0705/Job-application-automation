@@ -33,7 +33,7 @@ const Dashboard = (() => {
     applications:["Application history","Read-only tracking of your application methods and statuses."],
     resume:["Private résumé","Upload and manage one PDF in your private database."],
     profile:["Application profile","Save reusable details privately. Nothing is shared with employers."],
-    drafts:["Draft review","Edit and review the pilot draft. Approval is recorded locally; nothing is sent or submitted."],
+    drafts:["Draft review","Review saved application drafts. Nothing is sent or submitted."],
     health:["System Health","Monitor recorded research executions, errors and scheduled-run freshness."]
   };
   const labels = {automatic:"Automatic eligible",manual:"Manual application",pending_verification:"Pending verification"};
@@ -149,17 +149,19 @@ const Dashboard = (() => {
       return;
     }
     if(view==="drafts"){
-      if(!drafts.length)return empty("No application drafts have been prepared. Open Selected jobs to prepare the Airbound pilot.");
+      if(!drafts.length)return empty("No application drafts have been prepared. Open Selected jobs to prepare an inspected portal.");
       for(const d of pagination(drafts)){
         const card=node("div",null,"record"), a=appMap.get(d.application_id), j=jobMap.get(a?.job_id);
         card.append(node("h3",j?val(j.job_title)+" · "+val(j.company):"Application draft"),
           node("p",friendly(d.draft_type)+" · Version "+val(d.version)+" · "+friendly(a?.status),"small"));
         if(d.recipient)card.append(node("p","Recipient: "+d.recipient));
         if(d.subject)card.append(node("p","Subject: "+d.subject));
-        if(data.preparationEnabled&&pilot(j)&&d.draft_type==="portal"&&a?.application_method==="manual_portal"){
+        if(d.form_answers?.format==="dynamic_portal_v1"){
+          renderDynamicDraft(card,d,a,j);
+        }else if(data.preparationEnabled&&pilot(j)&&d.draft_type==="portal"&&a?.application_method==="manual_portal"){
           renderDraftControls(card,d,a,j);
         }else if(d.body)card.append(node("pre",d.body));
-        if(!data.profileEnabled||!pilot(j)){if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));}
+        if(d.form_answers?.format!=="dynamic_portal_v1"&&(!data.profileEnabled||!pilot(j))){if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));}
         $("records").append(card);
       }
       return;
@@ -206,7 +208,7 @@ const Dashboard = (() => {
       if(j.portal_type==="manual"&&!apply)card.append(node("p","No verified HTTPS application link is stored.","small"));
       renderDecision(card,j);
       if(data.portalInspectionEnabled&&j.decision_status==="selected")renderPortalInspection(card,j);
-      if(data.preparationEnabled&&j.decision_status==="selected"&&pilot(j))renderPreparation(card,j);
+      if(data.preparationEnabled&&j.decision_status==="selected")renderDynamicPreparation(card,j);
       $("records").append(card);
     }
   }
@@ -274,6 +276,66 @@ const Dashboard = (() => {
       $("data-status").textContent="Decision saved: "+decisionLabels[next]+". No application submitted.";
     }catch(e){if(current())$("data-status").textContent=e.message||"Decision not confirmed. Refresh before retrying.";}
     finally{if(current()){decisionPending=false;$("refresh").disabled=false;render();}}
+  }
+  function renderDynamicPreparation(card,j){
+    const area=node("div",null,"decision-controls");
+    area.append(node("h3","Application draft preparation"));
+    if(data.applications.some(a=>a.job_id===j.id)||j.decision_locked){
+      area.append(node("p","An application record already exists. Existing drafts are preserved.","small"));
+      const b=node("button","Open draft review","secondary");b.type="button";
+      b.addEventListener("click",()=>{view="drafts";page=0;render();});area.append(b);card.append(area);return;
+    }
+    const inspection=data.portalInspections.find(x=>x.job_id===j.id);
+    if(!relevant(j)||j.status!=="shortlisted"||inspection?.result?.status!=="inspected"||
+      !Number.isFinite(Date.parse(inspection.inspected_at))||Date.now()-Date.parse(inspection.inspected_at)>86400000){
+      area.append(node("p","A current, successful portal inspection and a relevant selected job are required.","small"));card.append(area);return;
+    }
+    if(!data.profile?.version){area.append(node("p","Save your application profile first.","small"));card.append(area);return;}
+    area.append(node("p","Prepare a private draft from your saved profile. Verify job requirements and availability yourself.","small"));
+    const label=node("label",null,"draft-confirm"),check=node("input");check.type="checkbox";check.disabled=decisionPending;
+    label.append(check,node("span","Prepare a draft only. I have not authorized submission."));
+    const b=node("button","Prepare application draft","secondary select-job");b.type="button";b.disabled=true;
+    check.addEventListener("change",()=>{b.disabled=decisionPending||!check.checked;});
+    b.addEventListener("click",()=>{if(check.checked)void mutateDraft("career_prepare_dynamic_portal",{p_job_id:j.id,p_expected_at:j.decision_at??null},"Private application draft prepared. Nothing submitted.");});
+    area.append(label,b);card.append(area);
+  }
+  function renderDynamicDraft(card,d,a,j){
+    const saved=d.form_answers;
+    const fields=Array.isArray(saved.fields)?saved.fields:[];
+    card.append(node("p","Private draft · No employer contacted. Review all answers against the actual job requirements.","small"));
+    const resume=saved.resume;
+    if(resume?.version){
+      const same=data.resume?.has_resume&&data.resume.version===resume.version;
+      card.append(node("p","Résumé reference: "+val(resume.file_name)+" · Version "+resume.version+(same?" · Saved privately":" · Changed or removed; reference needs review")+". No upload performed.","small"));
+    }else card.append(node("p","No résumé associated at preparation time.","small"));
+    if(data.profile?.version!==saved.profile_version)card.append(node("p","Your profile has changed since this draft was prepared. Review the saved values.","small"));
+    const inspection=data.portalInspections.find(x=>x.job_id===j?.id);
+    if(!inspection||Date.parse(inspection.inspected_at)!==Date.parse(saved.inspected_at)||Date.now()-Date.parse(saved.inspected_at)>86400000)
+      card.append(node("p","The inspection is outdated or changed. Recheck the original form before any future approval.","small"));
+    const suggestion=node("details");suggestion.append(node("summary","Suggested application statement"),node("pre",d.body??""));card.append(suggestion);
+    const editable=a?.status==="draft_ready"&&j?.decision_status==="selected";
+    const inputRefs=[];
+    const area=node("div",null,"decision-controls");
+    area.append(node("h3","Detected questions and draft answers"));
+    for(const f of fields){
+      const label=(f.group?f.group+" — ":"")+val(f.label)+(f.required_marker?" (required marker)":"");
+      if(f.kind==="text"){
+        const wrap=node("label",label,"profile-wide"),el=node(f.type==="textarea"?"textarea":"input");
+        el.value=typeof f.answer==="string"?f.answer:"";el.maxLength=6000;el.disabled=decisionPending||!editable;
+        if(f.type==="textarea")el.rows=6;else if(f.type==="number")el.inputMode="decimal";
+        el.autocomplete="off";wrap.append(el);area.append(wrap);inputRefs.push(el);
+      }else{
+        inputRefs.push(null);
+        area.append(node("p",label+" · "+(f.kind==="resume"?"Private résumé reference only; not uploaded":"Manual review required; unanswered"),"small"));
+      }
+    }
+    if(editable){
+      const b=node("button","Save draft answers","secondary select-job");b.type="button";b.disabled=decisionPending;
+      b.addEventListener("click",()=>void mutateDraft("career_save_dynamic_portal",{p_draft_id:d.id,p_expected_version:d.version,p_answers:inputRefs.map(el=>el?el.value.trim():null)},"Draft answers saved. Nothing submitted."));
+      area.append(b);
+    }
+    area.append(node("p","Approval and portal filling for these dynamic drafts are not enabled yet.","small"));
+    card.append(area);
   }
   function renderPreparation(card,j){
     const area=node("div",null,"decision-controls");
@@ -483,6 +545,7 @@ const Dashboard = (() => {
         if(result.reason==="already_prepared"){
           view="drafts";page=0;await load();return;
         }
+        if(result.reason==="inspection_required"||result.reason==="profile_required"){$("data-status").textContent=result.reason==="inspection_required"?"Run the portal inspector again, then refresh.":"Save your private profile first.";return;}
         $("data-status").textContent=result.reason==="invalid_profile"||result.reason==="invalid_answers"?"Check email, phone, HTTPS profile links and field lengths. Changes were not saved.":"Change blocked. Refresh and check record status.";
         return;
       }
@@ -491,7 +554,7 @@ const Dashboard = (() => {
         view="profile";
       }else{
         if(typeof result.draft_id!=="string"||typeof result.application_id!=="string")throw new Error("Unexpected acknowledgement. Refresh before retrying.");
-        if(["career_manage_manual_draft","career_save_pilot_form_answers"].includes(endpoint)&&(result.draft_id!==args.p_draft_id||result.version!==args.p_expected_version+1))throw new Error("Unexpected version. Refresh before retrying.");
+        if(["career_manage_manual_draft","career_save_pilot_form_answers","career_save_dynamic_portal"].includes(endpoint)&&(result.draft_id!==args.p_draft_id||result.version!==args.p_expected_version+1))throw new Error("Unexpected version. Refresh before retrying.");
         view="drafts";
       }
       page=0;
