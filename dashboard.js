@@ -31,6 +31,7 @@ const Dashboard = (() => {
     manual:["Manual applications","Open official application links and apply personally."],
     pending:["Pending verification","These portals have not been classified. No automated action is allowed."],
     applications:["Application history","Read-only tracking of your application methods and statuses."],
+    profile:["Application profile","Save reusable details privately. Nothing is shared with employers."],
     drafts:["Draft review","Edit and review the pilot draft. Approval is recorded locally; nothing is sent or submitted."],
     health:["System Health","Monitor recorded research executions, errors and scheduled-run freshness."]
   };
@@ -121,6 +122,7 @@ const Dashboard = (() => {
     $("pagination").hidden=true;$("pagination").replaceChildren();$("gmail-filter-wrap").hidden=true;
     if(view==="health"){renderHealth();return;}
     if(view==="gmail"){renderGmail();return;}
+    if(view==="profile"){renderProfile();return;}
     const jobs=data.jobs, applications=data.applications, drafts=data.drafts;
     const jobMap=new Map(jobs.map(j=>[j.id,j]));
     const appMap=new Map(applications.map(a=>[a.id,a]));
@@ -155,7 +157,7 @@ const Dashboard = (() => {
         if(data.preparationEnabled&&pilot(j)&&d.draft_type==="portal"&&a?.application_method==="manual_portal"){
           renderDraftControls(card,d,a,j);
         }else if(d.body)card.append(node("pre",d.body));
-        if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));
+        if(!data.profileEnabled||!pilot(j)){if(d.form_answers&&Object.keys(d.form_answers).length)card.append(node("pre",JSON.stringify(d.form_answers,null,2)));}
         $("records").append(card);
       }
       return;
@@ -264,26 +266,87 @@ const Dashboard = (() => {
     }
     card.append(area);
   }
+  const profileFields=[
+    ["name","Full name"],["email","Email address"],["phone","Phone (include country code)"],
+    ["linkedin","LinkedIn profile URL"],["portfolio","Portfolio URL"],["education","Education"],
+    ["skills","Technical skills"],["experience","Projects and experience"],["availability","General availability"]
+  ];
+  const answerFields=[["name","Name"],["email","Email"],["phone","Phone"],["linkedin","LinkedIn profile"],["salary","Expected salary range (include currency and period)"]];
+  function fieldsEditor(container,fields,values){
+    const fieldsMap={};
+    const grid=node("div",null,"profile-fields");
+    for(const [key,title] of fields){
+      const l=node("label");const long=["education","skills","experience"].includes(key);
+      const el=node(long?"textarea":"input");
+      if(long){el.rows=3;el.maxLength=2000;l.className="profile-wide";}
+      else{el.maxLength=300;el.type=key==="email"?"email":key==="phone"?"tel":"text";}
+      el.value=typeof values?.[key]==="string"?values[key]:"";el.disabled=decisionPending;
+      el.autocomplete="off";el.spellcheck=false;
+      l.append(node("span",title),el);grid.append(l);fieldsMap[key]=el;
+    }
+    container.append(grid);
+    return fieldsMap;
+  }
+  const collect=fields=>Object.fromEntries(Object.entries(fields).map(([key,el])=>[key,el.value.trim()]));
+  function renderProfile(){
+    $("metrics").replaceChildren();$("records").replaceChildren();$("filters").hidden=true;
+    if(!data.profileEnabled){empty("Install the application profile SQL upgrade.");return;}
+    const card=node("div",null,"record");
+    card.append(node("h3","Reusable personal details"),
+      node("p","Fill in only details you want saved. No résumé file or consent is collected at this stage.","small"));
+    const fields=fieldsEditor(card,profileFields,data.profile?.details);
+    const save=node("button","Save private profile","secondary select-job");save.type="button";save.disabled=decisionPending;
+    save.addEventListener("click",()=>void mutateDraft("career_save_application_profile",{
+      p_expected_version:data.profile?.version??0,p_details:collect(fields)
+    },"Private profile saved. No employer contacted."));
+    card.append(save,node("p","Existing saved application drafts are not changed when you update your profile.","small"));
+    $("records").append(card);
+  }
+  function answerPreview(card,answers){
+    const section=node("div",null,"decision-controls");section.append(node("h3","Saved form answers"));
+    for(const [key,label] of answerFields){
+      section.append(node("p",label+": "+val(answers?.[key]),"small"));
+    }
+    section.append(node("p","Résumé: not uploaded. Notice period and agreement: not answered. The draft remains incomplete for submission.","small"));
+    card.append(section);
+  }
   function renderDraftControls(card,d,a,j){
     card.append(node("p","Personalised reference statement, not actual portal form answers. Verify qualifications and listing availability before applying.","small"));
     const row=node("div",null,"decision-actions");
+    let answerEditor=null;
     const act=(label,action,body=null,cls="")=>{
       const b=node("button",label,"secondary "+cls);b.type="button";b.disabled=decisionPending;
       b.addEventListener("click",()=>{
         const value=typeof body==="function"?body():body;
         if(value!==null&&(!value.trim()||value.length>6000)){$("data-status").textContent="Enter a draft of 1–6000 characters.";return;}
         if(action==="approve"&&!window.confirm("Approve this saved draft only? Nothing will be sent or submitted."))return;
-        void mutateDraft("career_manage_manual_draft",{p_draft_id:d.id,p_expected_version:d.version,p_action:action,p_body:value},
+        const mapped=data.profileEnabled&&answerEditor&&["save","request_review"].includes(action);
+        const args={p_draft_id:d.id,p_expected_version:d.version,p_action:action,p_body:value};
+        if(mapped)args.p_answers=collect(answerEditor);
+        void mutateDraft(mapped?"career_save_pilot_form_answers":"career_manage_manual_draft",args,
           ({save:"Draft saved.",request_review:"Draft saved and awaiting your approval.",approve:"Draft approved locally. Nothing submitted.",reopen:"Draft reopened for editing. Approval cleared."})[action]);
       });row.append(b);
     };
     if(a.status==="draft_ready"){
       const label=node("label","Application statement"), field=node("textarea");field.value=d.body??"";field.maxLength=6000;field.rows=9;field.disabled=decisionPending;field.setAttribute("aria-label","Application statement");
       card.append(label,field);
+      if(data.profileEnabled){
+        const section=node("div",null,"decision-controls");
+        section.append(node("h3","Airbound form answers"),node("p","Copy your saved contact details, then enter the salary expectation for this particular job. The statement above is your answer to the motivation question.","small"));
+        answerEditor=fieldsEditor(section,answerFields,d.form_answers);
+        const copy=node("button","Copy saved profile details","secondary");
+        copy.type="button";copy.disabled=decisionPending;
+        copy.addEventListener("click",()=>{
+          for(const key of ["name","email","phone","linkedin"])answerEditor[key].value=data.profile?.details?.[key]??"";
+        });
+        section.append(copy,node("p","Résumé upload, notice period and agreement are not enabled. Review those questions in the original portal. Approval here is local and does not mean the application is complete.","small"));
+        card.append(section);
+      }
       act("Save edits","save",()=>field.value);
       act("Request approval","request_review",()=>field.value,"select-job");
     }else{
       card.append(node("pre",d.body??""));
+      if(data.profileEnabled)answerPreview(card,d.form_answers);
       if(a.status==="awaiting_approval"){act("Approve saved draft","approve",null,"select-job");act("Return to editing","reopen");}
       if(a.status==="approved"){
         card.append(node("p","Approved draft only. Apply yourself through the original listing. No application has been submitted.","small"));
@@ -305,7 +368,7 @@ const Dashboard = (() => {
     const controls=$("records").querySelectorAll("button,input,textarea");
     const previouslyDisabled=Array.from(controls).map(el=>el.disabled);
     controls.forEach(el=>el.disabled=true);
-    $("data-status").textContent="Saving private draft changes…";
+    $("data-status").textContent="Saving private changes…";
     try{
       const {data:result,error}=await client.rpc(endpoint,{p_token:token,...args});
       if(!current())return;
@@ -315,12 +378,18 @@ const Dashboard = (() => {
         if(result.reason==="already_prepared"){
           view="drafts";page=0;await load();return;
         }
-        $("data-status").textContent="Draft change blocked. Refresh and check the job or draft status.";
+        $("data-status").textContent=result.reason==="invalid_profile"||result.reason==="invalid_answers"?"Check email, phone, HTTPS profile links and field lengths. Changes were not saved.":"Change blocked. Refresh and check record status.";
         return;
       }
-      if(typeof result.draft_id!=="string"||typeof result.application_id!=="string")throw new Error("Unexpected acknowledgement. Refresh before retrying.");
-      if(endpoint==="career_manage_manual_draft"&&(result.draft_id!==args.p_draft_id||result.version!==args.p_expected_version+1))throw new Error("Unexpected version. Refresh before retrying.");
-      view="drafts";page=0;
+      if(endpoint==="career_save_application_profile"){
+        if(result.version!==args.p_expected_version+1)throw new Error("Unexpected profile version. Refresh before retrying.");
+        view="profile";
+      }else{
+        if(typeof result.draft_id!=="string"||typeof result.application_id!=="string")throw new Error("Unexpected acknowledgement. Refresh before retrying.");
+        if(["career_manage_manual_draft","career_save_pilot_form_answers"].includes(endpoint)&&(result.draft_id!==args.p_draft_id||result.version!==args.p_expected_version+1))throw new Error("Unexpected version. Refresh before retrying.");
+        view="drafts";
+      }
+      page=0;
       if(await load())$("data-status").textContent=success;
     }catch(e){if(current())$("data-status").textContent=e.message||"Draft change not confirmed.";}
     finally{if(current()){decisionPending=false;$("refresh").disabled=false;controls.forEach((el,i)=>el.disabled=previouslyDisabled[i]);}}
@@ -426,7 +495,7 @@ const Dashboard = (() => {
     try{
       const token=readDevice();
       if(!token)return false;
-      const {data:payload,error}=await client.rpc("career_read_dashboard_preparation",{p_token:token});
+      const {data:payload,error}=await client.rpc("career_read_dashboard_profile",{p_token:token});
       if(ticket!==generation)return false;
       if(error)throw new Error("Trusted dashboard service unavailable. Check the SQL setup.");
       if(!payload)return false;
@@ -434,7 +503,7 @@ const Dashboard = (() => {
       if(!Number.isFinite(expiry)||expiry<=Date.now())return false;
       if(![payload.jobs,payload.applications,payload.drafts].every(Array.isArray))throw new Error("Invalid dashboard response.");
       data={jobs:payload.jobs,applications:payload.applications,drafts:payload.drafts,
-        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,
+        upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
         gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
