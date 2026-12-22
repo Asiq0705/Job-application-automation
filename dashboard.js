@@ -18,6 +18,7 @@ const Dashboard = (() => {
   };
   const headings = {
     overview:["All opportunities","Browse the jobs stored in your private database."],
+    priority:["Career priorities","Potential high and medium profile matches, ordered by focus and preferred location. Requirements still need verification."],
     relevant:["Career matches","Explicitly matched to your profile. Requirements and availability still need verification."],
     review:["Career review","Unscreened or uncertain career relevance. These are not rejected."],
     selected:["Selected jobs","Your chosen opportunities. Selection is not an application."],
@@ -54,6 +55,13 @@ const Dashboard = (() => {
   const unsuitable = j => j.career_relevance==="not_relevant" || j.eligibility_category==="not_suitable";
   const relevant = j => !unsuitable(j) && j.career_relevance==="relevant";
   const careerReview = j => !unsuitable(j) && !relevant(j);
+  const profilePriority = j => unsuitable(j) ? "low" :
+    (["high","medium","review","low"].includes(j.eligibility_review?.profile_priority) ? j.eligibility_review.profile_priority : "unranked");
+  const priorityLabels = {high:"High priority",medium:"Medium priority",review:"Needs profile review",low:"Low priority",unranked:"Not ranked"};
+  const profilePriorityMatch = j => ["high","medium"].includes(profilePriority(j)) && j.decision_status==="undecided" && j.decision_locked!==true;
+  const locationRank = j => j.location_group==="chennai"?0:j.location_group==="bengaluru"?1:j.location_group==="kerala"?2:
+    ["United Arab Emirates","Saudi Arabia","Qatar","Oman","Bahrain","Kuwait"].includes(j.country)?3:j.location_group==="abroad"?4:5;
+  const priorityOrder = (a,b) => Number(profilePriority(a)!=="high")-Number(profilePriority(b)!=="high") || locationRank(a)-locationRank(b) || String(a.company||"").localeCompare(String(b.company||"")) || String(a.job_title||"").localeCompare(String(b.job_title||""));
   const inIndia = j => j.country==="India";
   const abroad = j => j.location_group==="abroad";
   function metric(label,value,note){
@@ -135,6 +143,11 @@ const Dashboard = (() => {
       ["Career review","review",jobs.filter(careerReview).length],["Unsuitable","unsuitable",jobs.filter(unsuitable).length],
       ["India jobs","india",jobs.filter(inIndia).length],["International","international",jobs.filter(abroad).length]
     ])metric(label,stats?.[key]??local);
+    if(view==="priority"){
+      metric("High priority (undecided, loaded)",jobs.filter(j=>profilePriorityMatch(j)&&profilePriority(j)==="high").length);
+      metric("Medium priority (undecided, loaded)",jobs.filter(j=>profilePriorityMatch(j)&&profilePriority(j)==="medium").length);
+      metric("Needs profile review (loaded)",jobs.filter(j=>profilePriority(j)==="review").length);
+    }
     metric("Selected jobs (loaded)",jobs.filter(j=>j.decision_status==="selected").length);
     metric("Review later (loaded)",jobs.filter(j=>j.decision_status==="review_later").length);
     metric("Confirmed applications (loaded)",applications.filter(a=>a.status==="applied"&&a.applied_at).length);
@@ -168,10 +181,11 @@ const Dashboard = (() => {
       return;
     }
     const category={automatic:"automatic",manual:"manual",pending:"pending_verification"}[view];
-    const filter={relevant,review:careerReview,unsuitable,india:inIndia,international:abroad,
+    const filter={priority:profilePriorityMatch,relevant,review:careerReview,unsuitable,india:inIndia,international:abroad,
       selected:j=>j.decision_status==="selected",later:j=>j.decision_status==="review_later",rejected:j=>j.decision_status==="rejected"}[view];
     const search=$("search").value.trim().toLowerCase();
     const filtered=jobs.filter(j=>(!category||j.portal_type===category)&&(!filter||filter(j))&&[j.company,j.job_title,j.location,j.source,j.country].some(x=>String(x??"").toLowerCase().includes(search)));
+    if(view==="priority")filtered.sort(priorityOrder);
     if(!data.upgraded)$("records").append(node("p","Extended job and Gmail fields are unavailable until the dashboard SQL upgrade is installed.","window-note"));
     noticeWindow(stats?.total,jobs.length,"jobs");
     const visible=pagination(filtered);
@@ -182,6 +196,7 @@ const Dashboard = (() => {
       card.append(head,node("p",val(j.company)+" · "+val(j.location),"muted"),node("p","Status: "+val(j.status).replaceAll("_"," ")+(j.match_score!=null?" · Match: "+j.match_score+"%":""),"small"));
       const tags=node("div",null,"job-tags");
       for(const [value,kind] of [[j.career_relevance||"unscreened",j.career_relevance==="relevant"?"automatic":j.career_relevance==="not_relevant"?"manual":""],[j.eligibility_category||"eligibility unverified",""],[j.location_group||"location unverified",""]])tags.append(node("span",friendly(value),"badge "+kind));
+      if(j.eligibility_review?.profile_priority)tags.append(node("span",priorityLabels[profilePriority(j)],"badge "+(profilePriority(j)==="high"?"automatic":"")));
       card.append(tags);
       card.append(node("p","Country: "+val(j.country)+" · Visa: "+friendly(j.visa_status)+" · Relocation: "+friendly(j.relocation_status),"small"),
         node("p","Decision: "+friendly(j.decision_status)+" · Source: "+val(j.source),"small"));
@@ -190,7 +205,7 @@ const Dashboard = (() => {
       if(j.eligibility_review&&typeof j.eligibility_review==="object"){
         const r=j.eligibility_review, details=node("details",null,"eligibility-details");
         details.append(node("summary","Eligibility review: "+(reviewLabels[r.review_priority]||"Not available")));
-        const rows=[["Description coverage",r.description_status==="possibly_truncated"?"Possibly truncated":friendly(r.description_status)],
+        const rows=[["Profile priority",r.profile_priority?priorityLabels[profilePriority(j)]:null],["Career focus",r.profile_focus?friendly(r.profile_focus):null],["Priority reason",r.profile_priority_reason],["Description coverage",r.description_status==="possibly_truncated"?"Possibly truncated":friendly(r.description_status)],
           ["Early-career signal",r.early_career_signal===true?"Detected":"Not detected"],
           ["Senior-title signal",r.senior_title_signal===true?"Detected":"Not detected"],
           ["Experience wording",r.experience_evidence],["Advanced-degree wording",r.advanced_degree_evidence],
