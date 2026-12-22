@@ -302,12 +302,33 @@ const Dashboard = (() => {
   }
   const metadataFields=fields=>fields.map(f=>({label:f.label,type:f.type,group:f.group,required_marker:f.required_marker}));
   const normalizedLabel=f=>String(f.label??"").replace(/[ *:]+$/g,"").trim().toLowerCase();
-  function ashbyBase(url){
+  function portalTarget(url){
     try{
+      if(typeof url!=="string"||url.length>2048||/[\\\s]/.test(url))return null;
+      // Match exactly the host and path families accepted by the read-only inspector.
+      const authority=url.match(/^https:\/\/([^/?#]+)(?:[/?#]|$)/i);
+      if(!authority||authority[1].includes(":")||authority[1].includes("@"))return null;
       const u=new URL(url);
-      if(u.protocol!=="https:"||u.host!=="jobs.ashbyhq.com"||u.username||u.password)return null;
-      const m=u.pathname.match(/^\/([A-Za-z0-9_-]+)\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:\/application)?\/?$/);
-      return m?"https://jobs.ashbyhq.com/"+m[1]+"/"+m[2]:null;
+      if(u.protocol!=="https:"||u.username||u.password)return null;
+      const path=u.pathname.replace(/\/+$/,"");
+      const host=u.host.toLowerCase();
+      const adapter=host==="jobs.ashbyhq.com"?"ashby":
+        ["jobs.lever.co","jobs.eu.lever.co"].includes(host)?"lever":
+        ["job-boards.greenhouse.io","boards.greenhouse.io"].includes(host)?"greenhouse":null;
+      if(!adapter)return null;
+      const uuid="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+      let m,base;
+      if(adapter==="greenhouse"){
+        m=path.match(/^\/([A-Za-z0-9_-]+)\/jobs\/([0-9]{1,20})$/);
+        if(!m)return null;
+        base="https://"+host+"/"+m[1]+"/jobs/"+m[2];
+        return {adapter,base,target:base};
+      }
+      const suffix=adapter==="ashby"?"application":"apply";
+      m=path.match(new RegExp("^/([A-Za-z0-9_-]+)/("+uuid+")(/"+suffix+")?$"));
+      if(!m)return null;
+      base="https://"+host+"/"+m[1]+"/"+m[2];
+      return {adapter,base,target:base+"/"+suffix};
     }catch{return null;}
   }
   function legacyFields(inspected,d){
@@ -329,12 +350,13 @@ const Dashboard = (() => {
   function renderHandoff(card,d,a,j){
     const area=node("div",null,"decision-controls");
     area.append(node("h3","Approved draft — local application handoff"));
-    const i=data.portalInspections.find(x=>x.job_id===j.id),base=ashbyBase(j.job_url);
-    const current=i?.result?.status==="inspected"&&i.result.adapter==="ashby"&&Array.isArray(i.result.fields)&&Date.now()-Date.parse(i.inspected_at)<=86400000;
+    const i=data.portalInspections.find(x=>x.job_id===j.id),portal=portalTarget(j.job_url);
+    const age=Date.now()-Date.parse(i?.inspected_at);
+    const current=i?.result?.status==="inspected"&&i.result.adapter===portal?.adapter&&Array.isArray(i.result.fields)&&age>=0&&age<=86400000;
     const dynamic=d.form_answers?.format==="dynamic_portal_v1"&&d.form_answers?.review_scope==="draft_text_only";
     const legacy=pilot(j)&&d.form_answers?.format!=="dynamic_portal_v1";
-    if(!current||!base||(j.application_url&&ashbyBase(j.application_url)!==base)||!relevant(j)||j.status!=="shortlisted"||j.decision_status!=="selected"||(!dynamic&&!legacy)){
-      area.append(node("p","Local filling requires a current Ashby form inspection and approved selected draft. Other portals remain manual.","small"));card.append(area);return;
+    if(!current||!portal||(j.application_url&&portalTarget(j.application_url)?.target!==portal.target)||!relevant(j)||j.status!=="shortlisted"||j.decision_status!=="selected"||(!dynamic&&!legacy)){
+      area.append(node("p","Local filling requires a current matching Ashby, Lever or Greenhouse inspection and an approved selected draft. Unsupported or restricted forms remain manual.","small"));card.append(area);return;
     }
     const fields=dynamic?d.form_answers.fields:legacyFields(i.result.fields,d);
     if(!Array.isArray(fields)||JSON.stringify(metadataFields(fields))!==JSON.stringify(metadataFields(i.result.fields))){
@@ -345,14 +367,14 @@ const Dashboard = (() => {
     const button=node("button","Export approved local fill file","secondary select-job");button.type="button";button.disabled=decisionPending;
     button.addEventListener("click",()=>{
       if(!window.confirm("Export approved answers to a private local JSON file? It contains personal information. Do not upload it to GitHub. Form filling and attachment may share data with the employer even before submission."))return;
-      const payload={format:"career_local_handoff_v1",job_url:base,application_url:base+"/application",company:j.company,job_title:j.job_title,exported_at:new Date().toISOString(),inspected_at:i.inspected_at,draft_version:d.version,
+      const payload={format:"career_local_handoff_v1",adapter:portal.adapter,job_url:portal.base,application_url:portal.target,company:j.company,job_title:j.job_title,exported_at:new Date().toISOString(),inspected_at:i.inspected_at,draft_version:d.version,
         fields:fields.map(f=>({...metadataFields([f])[0],kind:f.kind,answer:f.kind==="text"&&typeof f.answer==="string"?f.answer:null})),
         resume:attach?{file_name:resume.file_name,size_bytes:resume.size_bytes,version:resume.version}:null};
       const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
       const link=node("a");link.href=url;link.download="career-approved-"+j.id+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
       $("data-status").textContent="Private fill file download requested. Keep this file on your own computer.";
     });
-    area.append(node("p","Use the local Playwright helper with this downloaded JSON. It never clicks Submit. Fill and attach require separate confirmation inside the helper.","small"),button);
+    area.append(node("p","Use the updated local Playwright helper with this downloaded JSON. It never clicks Submit. Split names, unmapped questions and consent may require manual entry. Fill and attach require separate confirmation.","small"),button);
     if(attach){const download=node("button","Open private résumé download","secondary");download.type="button";download.addEventListener("click",()=>{view="resume";page=0;render();});area.append(download);}
     else area.append(node("p","No matching résumé reference. You may fill text but must handle résumé manually.","small"));
     card.append(area);
