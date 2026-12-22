@@ -470,6 +470,74 @@ const Dashboard = (() => {
     else area.append(node("p","No matching résumé reference. You may fill text but must handle résumé manually.","small"));
     card.append(area);
   }
+
+  // HR_RESEARCH_IMPORT_START — data-only importer; never queues or approves a draft.
+  function hrResearchPrompt(job,kind,cycle,profile){
+    const example={
+      schema_version:1,job_id:String(job.id),company:String(job.company),
+      role:String(job.role),kind,cycle,
+      recruitment:null,hr:null,
+      subject:"Reviewed subject",body:"Dear Sir/Madam,\n\nReviewed body\n\nKind regards,\nMohamed Asiq K",
+      research_notes:"Brief contact limitations or eligibility gaps.",
+      portal_url:""
+    };
+    return HRDraft.prompt(job,kind,profile)+"\n\n"+
+      "OUTPUT FORMAT — Return exactly one valid JSON code block, with no prose outside it. "+
+      "Keep the job_id, company, role, kind and cycle exactly as shown. "+
+      "For recruitment and hr, use null when no publicly supported address is found, or an object with exactly these keys: email, source, evidence, status. "+
+      "Use the status current_candidate only if public evidence supports applications for the current vacancy or a current employer-wide recruitment channel. "+
+      "Use historical for older hiring campaigns, unverified if current applicability is unknown. Never invent, infer or guess addresses. "+
+      "Use the direct HTTPS public source URL, not citation markers or search-result references, and evidence <=500 characters. "+
+      "The site fills only current_candidate contacts and still requires human verification. List any limitations in research_notes (<=2000 characters); include an official career portal HTTPS URL if available. "+
+      "Do not set approval, confirmation, To/CC or original message ID; the website handles those separately. "+
+      "Subject <=120 characters, body <=6000 characters. Escape newlines using JSON syntax. "+
+      "For a follow-up through Gmail, do not invent the original sent subject or message ID; if unknown, mention it in research_notes for the user to correct. "+
+      "Do not send, apply or create any draft.\n\n"+
+      JSON.stringify(example,null,2);
+  }
+  function parseHRResearch(raw,job,kind,cycle){
+    if(typeof raw!=="string"||raw.length>30000)throw Error("Paste one JSON research result (maximum 30,000 characters).");
+    let input=raw.trim();
+    const fenced=input.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i);
+    if(fenced)input=fenced[1];
+    let p;
+    try{p=JSON.parse(input);}catch(_){throw Error("Invalid JSON. Copy only the complete JSON result from ChatGPT.");}
+    const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+    if(!exact(p,["schema_version","job_id","company","role","kind","cycle","recruitment","hr","subject","body","research_notes","portal_url"])||p.schema_version!==1)
+      throw Error("Unexpected research result format. Use the research prompt for this job.");
+    if(p.job_id!==String(job.id)||p.company!==String(job.company)||p.role!==String(job.role)||p.kind!==kind||p.cycle!==cycle)
+      throw Error("This research result is for a different job, action or follow-up cycle.");
+    const str=(v,max,label,required=false)=>{
+      if(typeof v!=="string"||v.length>max||(required&&!v.trim()))throw Error("Invalid "+label+".");
+      return v.trim();
+    };
+    const https=(v,label)=>{
+      const raw=str(v,2048,label,true);
+      if(/[\s\x00-\x1f\x7f]/.test(raw))throw Error(label+" must be a public HTTPS URL.");
+      let u;try{u=new URL(raw);}catch(_){throw Error(label+" must be a public HTTPS URL.");}
+      if(u.protocol!=="https:"||u.username||u.password||!u.hostname||u.href.length>2048)
+        throw Error(label+" must be a public HTTPS URL.");
+      return u.href;
+    };
+    const subject=str(p.subject,120,"subject",true), body=str(p.body,6000,"body",true);
+    if(/[\x00-\x1f\x7f]/.test(p.subject)||/[\x00]/.test(body))throw Error("Invalid subject or body characters.");
+    const researchNotes=str(p.research_notes,2000,"research notes");
+    const portalURL=p.portal_url===""?"":https(p.portal_url,"Portal URL");
+    const contacts={}, held=[];
+    for(const field of ["recruitment","hr"]){
+      const c=p[field];contacts[field]=null;
+      if(c===null)continue;
+      if(!exact(c,["email","source","evidence","status"])||!["current_candidate","historical","unverified"].includes(c.status))
+        throw Error("Invalid "+field+" contact format.");
+      const email=str(c.email,254,field+" email",true);
+      if(!/^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/.test(email))throw Error("Invalid "+field+" email.");
+      const source=https(c.source,field+" evidence URL"),evidence=str(c.evidence,500,field+" evidence",true);
+      if(c.status==="current_candidate")contacts[field]={email,source,evidence};
+      else held.push({kind:field,email,source,evidence,status:c.status});
+    }
+    return {contacts,held,subject,body,researchNotes,portalURL};
+  }
+  // HR_RESEARCH_IMPORT_END
   function renderHRPilot(area,j,kind,due=null,a=null,t=null){
     const cycle=kind==="application"?"initial":new Date(due).toISOString().slice(0,10);
     if(!data.hrQueueEnabled){
@@ -489,11 +557,18 @@ const Dashboard = (() => {
     box.append(node("summary","HR contact research and To/CC draft"),node("p","Use ChatGPT web research and your Gmail history. Review real published application contacts; this pilot has no paid search API. It queues an approved draft for the separate automatic draft-only worker.", "small"));
     const job={id:j.id,company:j.company,role:j.job_title,location:j.location,url:j.application_url||j.job_url};
     const profile=data.profile?.details||{};
-    const prompt=node("textarea");prompt.rows=7;prompt.value=HRDraft.prompt(job,kind,[profile.education,profile.skills,profile.experience].filter(Boolean).join("\n"));
+    const prompt=node("textarea");prompt.rows=7;prompt.value=hrResearchPrompt(job,kind,cycle,[profile.education,profile.skills,profile.experience].filter(Boolean).join("\n"));
     box.append(fieldLabel("Research and writing prompt",prompt));
     const copy=node("button","Copy research prompt","secondary");copy.type="button";
     copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(prompt.value);$( "data-status").textContent="Prompt copied. Run it in ChatGPT with web search.";}catch{prompt.select();}});
     box.append(copy,safeLink("https://chatgpt.com/","Open ChatGPT"));
+    const importer=node("textarea");importer.rows=6;importer.maxLength=30000;
+    importer.placeholder="Paste the complete JSON result from ChatGPT here";
+    importer.autocomplete="off";importer.spellcheck=false;
+    const importButton=node("button","Import research result and fill fields","secondary");importButton.type="button";
+    const importStatus=node("p","Import fills fields only. Contact verification, duplicate checks and final approval remain manual.","small");importStatus.setAttribute("role","status");
+    const researchInfo=node("div",null,"small");
+    box.append(fieldLabel("Paste ChatGPT research result (JSON)",importer),importButton,importStatus,researchInfo);
     const fields=[];
     for(const [type,label] of [["recruitment","Recruitment inbox"],["hr","HR email"]]){
       const addr=node("input");addr.type="email";addr.maxLength=254;
@@ -522,9 +597,35 @@ const Dashboard = (() => {
         button.disabled=decisionPending||!checks.checked||!confirm.checked||!subject.value.trim()||!body.value.trim()||(kind==="followup"&&a?.application_method==="email"&&!mid.value.trim());
       }catch(e){preview.textContent=e.message;button.disabled=true;}
     };
-    for(const f of fields)for(const el of [f.addr,f.url,f.evidence,f.approved])el.addEventListener("input",()=>{confirm.checked=false;update();});
+    for(const f of fields){
+      for(const el of [f.addr,f.url,f.evidence])el.addEventListener("input",()=>{f.approved.checked=false;checks.checked=false;confirm.checked=false;update();});
+      f.approved.addEventListener("change",()=>{checks.checked=false;confirm.checked=false;update();});
+    }
     for(const el of [subject,body,mid,checks])el.addEventListener("input",()=>{confirm.checked=false;update();});
     confirm.addEventListener("change",update);
+    importButton.addEventListener("click",()=>{
+      if(decisionPending||$("dashboard").hidden)return;
+      try{
+        const result=parseHRResearch(importer.value,job,kind,cycle);
+        const dirty=fields.some(f=>f.addr.value||f.url.value||f.evidence.value)||subject.value||body.value;
+        if(dirty&&!window.confirm("Replace current contact fields and email text with this imported result? Approvals will be cleared."))return;
+        for(const f of fields){
+          const c=result.contacts[f.type];
+          f.addr.value=c?.email||"";f.url.value=c?.source||"";f.evidence.value=c?.evidence||"";
+          f.approved.checked=false;
+        }
+        subject.value=result.subject;body.value=result.body;
+        checks.checked=false;confirm.checked=false;
+        researchInfo.replaceChildren();
+        if(result.researchNotes)researchInfo.append(node("p","Research notes: "+result.researchNotes,"small"));
+        for(const h of result.held)researchInfo.append(node("p","Not imported ("+h.status+"): "+h.email+" · "+h.evidence+" · "+h.source,"small"));
+        if(result.portalURL){const link=safeLink(result.portalURL,"Research-supplied careers portal (verify)");if(link)researchInfo.append(link);}
+        const count=Object.values(result.contacts).filter(Boolean).length;
+        importStatus.textContent=count?"Imported "+count+" candidate contact(s), subject and body. Review every source and confirm manually. Nothing queued.":"Imported subject and body, but no current contact candidate. Verify a contact yourself or use the original portal. Nothing queued.";
+        importer.value="";
+        update();
+      }catch(e){importStatus.textContent=e.message||"Research import failed. No fields changed."; }
+    });
     button.addEventListener("click",async()=>{
       try{
         const item=HRDraft.payload({job,kind,cycle:due?new Date(due).toISOString().slice(0,10):"",contacts:contacts(),subject:subject.value,body:body.value,approved:confirm.checked,checks:checks.checked,originalMessageId:mid.value.trim()});
