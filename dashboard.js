@@ -368,6 +368,7 @@ const Dashboard = (() => {
     copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(prompt.value);$("data-status").textContent="HR email prompt copied.";}catch{prompt.focus();prompt.select();$("data-status").textContent="Press Ctrl+C to copy the selected prompt.";}});
     const chat=safeLink("https://chatgpt.com/","Open ChatGPT ↗"),mail=safeLink("https://mail.google.com/","Open Gmail ↗");
     const row=node("div",null,"decision-actions");row.append(copy);if(chat)row.append(chat);if(mail)row.append(mail);area.append(row);
+    renderEmailDraftQueue(area,j);
     const existing=data.applications.filter(a=>a.job_id===j.id);
     if(existing.some(a=>a.status==="applied"&&a.applied_at))area.append(node("p","Submission already recorded.","small"));
     else if(existing.length<=1&&(!existing.length||["manual_portal","email"].includes(existing[0].application_method))){
@@ -384,6 +385,53 @@ const Dashboard = (() => {
       area.append(node("h3","Record actual submission"),node("p","Only after receiving success confirmation or sending the application email yourself. One application record per job in this release.","small"),method,label,b);
     }
     card.append(area);
+  }
+  function renderEmailDraftQueue(area,j){
+    area.append(node("h3","Create an approved Gmail draft"));
+    if(!data.emailDraftEnabled){area.append(node("p","Gmail draft worker not configured. Use the manual Gmail route above.","small"));return;}
+    const existing=data.emailDraftQueue.find(x=>x.job_id===j.id);
+    if(existing&&existing.state!=="cancelled"){
+      const descriptions={queued:"Approved email queued; run the Gmail draft worker.",creating:"Creation in progress or acknowledgement uncertain. Check Gmail Drafts before any further action.",created:"Gmail draft created. Open Gmail to review, attach your résumé if needed, and send only if you choose.",needs_review:"Result uncertain. Check Gmail Drafts. Automatic retry is disabled."};
+      area.append(node("p",descriptions[existing.state]||"Unknown queue status","small"),node("p","Recipient: "+val(existing.recipient)+" · Subject: "+val(existing.subject),"small"));
+      if(existing.state==="queued"){
+        const cancel=node("button","Cancel queued draft","secondary");cancel.type="button";
+        cancel.addEventListener("click",()=>void emailDraftAction("cancel",{job_id:j.id}));
+        area.append(cancel);
+      }
+      return;
+    }
+    if(!relevant(j)||j.status!=="shortlisted"||data.applications.some(a=>a.job_id===j.id&&a.status==="applied"))return;
+    const field=(caption,tag,max)=>{const label=node("label",caption,"profile-wide"),el=node(tag);el.maxLength=max;el.autocomplete="off";label.append(el);area.append(label);return el;};
+    const recipient=field("Verified HR email address","input",254);recipient.type="email";
+    const subject=field("Approved email subject","input",120);
+    const body=field("Approved email body","textarea",6000);body.rows=8;
+    const confirm=node("label",null,"draft-confirm"),check=node("input");check.type="checkbox";
+    confirm.append(check,node("span","I verified the recipient and reviewed this exact text. Create a Gmail draft only, without sending or attaching files."));
+    const request=node("button","Approve and queue Gmail draft","secondary select-job");request.type="button";request.disabled=true;
+    const update=()=>{request.disabled=decisionPending||!check.checked||!recipient.value.trim()||!subject.value.trim()||!body.value.trim();};
+    check.addEventListener("change",update);
+    for(const el of [recipient,subject,body])el.addEventListener("input",()=>{check.checked=false;update();});
+    request.addEventListener("click",()=>{
+      if(!check.checked||!window.confirm("Create a Gmail draft with these approved details? No email will be sent."))return;
+      void emailDraftAction("queue",{job_id:j.id,decision_at:j.decision_at??null,recipient:recipient.value.trim(),subject:subject.value.trim(),body:body.value.trim(),approved:true});
+    });
+    area.append(confirm,request,node("p","The separate Google Apps Script worker creates the queued draft. One request per job; attachments must be added in Gmail. No automatic send.","small"));
+  }
+  async function emailDraftAction(action,payload){
+    if(decisionPending||!data?.emailDraftEnabled||$("dashboard").hidden)return;
+    const token=readDevice(),ticket=generation;
+    if(!token||isIdle()||Date.now()>=expiry){clear();document.dispatchEvent(new Event("career-access-expired"));return;}
+    decisionPending=true;$("refresh").disabled=true;
+    const controls=Array.from($("records").querySelectorAll("button,input,textarea,select"));
+    const old=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+    try{
+      const {data:result,error}=await client.rpc("career_gmail_draft_owner",{p_token:token,p_action:action,p_data:payload});
+      if(ticket!==generation)return;
+      if(!error&&(!result||isIdle()||Date.now()>=expiry)){clear();document.dispatchEvent(new Event("career-access-expired"));return;}
+      if(error||result?.ok!==true){$("data-status").textContent="Draft operation not confirmed. Refresh and check status before retrying.";return;}
+      if(await load())$("data-status").textContent=action==="queue"?"Approved email queued. Run the Gmail draft worker. Nothing sent.":"Queued draft cancelled.";
+    }catch(_){if(ticket===generation)$("data-status").textContent="Draft operation uncertain. Refresh before retrying.";}
+    finally{if(ticket===generation){decisionPending=false;$("refresh").disabled=false;controls.forEach((el,i)=>el.disabled=old[i]);}}
   }
   function buildChatGPTPrompt(j,f){
     const profile=data.profile?.details??{};
@@ -821,7 +869,14 @@ const Dashboard = (() => {
         upgraded:payload.dashboard_version===2,decisionEnabled:payload.decision_version===1,preparationEnabled:payload.preparation_version===1,profileEnabled:payload.profile_version===1,profile:payload.application_profile??null,resumeEnabled:payload.resume_version===1,resume:payload.resume??null,
         portalInspectionEnabled:payload.portal_inspection_version===1,portalInspections:Array.isArray(payload.portal_inspections)?payload.portal_inspections:[],
         jobSummary:payload.job_summary??null,gmailSummary:payload.gmail_summary??null,
-        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null};$("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
+        gmailJobs:Array.isArray(payload.gmail_jobs)?payload.gmail_jobs:[],storage:payload.storage??null,emailDraftEnabled:false,emailDraftQueue:[]};
+      try{
+        const {data:q,error:qe}=await client.rpc("career_gmail_draft_owner",{p_token:token,p_action:"read",p_data:{}});
+        if(ticket!==generation)return false;
+        if(!qe&&q?.ok===true&&Array.isArray(q.rows)){data.emailDraftEnabled=true;data.emailDraftQueue=q.rows;}
+      }catch(_){}
+      if(ticket!==generation||Date.now()>=expiry)return false;
+      $("dashboard").hidden=false;$("data-status").textContent="";render();if(view==="health")void loadHealth();return true;
     }catch(e){if(ticket===generation){$("data-status").textContent=e.message||"Unable to load records.";if($("dashboard").hidden)throw e;}return false;}
     finally{if(ticket===generation)$("refresh").disabled=false;}
   }
